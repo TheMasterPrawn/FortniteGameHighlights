@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+
+# Gameplay recordings and generated clips -- large binaries, not source.
+*.mp4
+*.mkv
+clips/
+replay-clip/clips/

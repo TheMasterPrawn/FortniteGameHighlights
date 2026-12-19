@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+DEFAULT_CONFIG = PROJECT_ROOT / "config.json"
+DEFAULT_DOTNET = Path.home() / ".dotnet" / "dotnet"
+DEFAULT_REPLAY_PARSER = PROJECT_ROOT / "replay-parser" / "bin" / "publish" / "replay-parser.dll"
+
+
+@dataclass
+class Event:
+    id: str
+    label: str
+    start_s: float
+
+
+@dataclass
+class ClipWindow:
+    start_s: float
+    end_s: float
+    events: list[Event] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        labels = []
+        for e in self.events:
+            if e.label not in labels:
+                labels.append(e.label)
+        return " + ".join(labels)
+
+    @property
+    def primary_event_id(self) -> str:
+        return self.events[0].id if self.events else "event"
+
+
+def build_clip_windows(
+    events: list[Event], pre_seconds: float, post_seconds: float, merge_gap_seconds: float, duration_s: float
+) -> list[ClipWindow]:
+    """Computes [start-pre, start+post] for each event, clamps to video
+    bounds, and merges windows that overlap or sit within merge_gap_seconds
+    of each other so rapid-fire kills don't produce duplicate/overlapping
+    clips. Ported from clipmaker/clipper.py's build_clip_windows.
+    """
+    raw = []
+    for e in sorted(events, key=lambda e: e.start_s):
+        start = max(0.0, e.start_s - pre_seconds)
+        end = min(duration_s, e.start_s + post_seconds)
+        raw.append((start, end, e))
+
+    windows: list[ClipWindow] = []
+    for start, end, event in raw:
+        if windows and start <= windows[-1].end_s + merge_gap_seconds:
+            prev = windows[-1]
+            prev.end_s = max(prev.end_s, end)
+            prev.events.append(event)
+        else:
+            windows.append(ClipWindow(start_s=start, end_s=end, events=[event]))
+
+    return windows
+
+
+def _format_ts(seconds: float) -> str:
+    total_ms = int(round(seconds * 1000))
+    h, rem = divmod(total_ms, 3_600_000)
+    m, rem = divmod(rem, 60_000)
+    s, _ms = divmod(rem, 1000)
+    return f"{h:02d}-{m:02d}-{s:02d}"
+
+
+def output_filename(video_path: str, window: ClipWindow) -> str:
+    stem = Path(video_path).stem
+    ts = _format_ts(window.events[0].start_s if window.events else window.start_s)
+    return f"{stem}_{ts}_{window.primary_event_id}.mp4"
+
+
+def extract_clip(video_path: str, window: ClipWindow, out_dir: str) -> str:
+    """Cuts [window.start_s, window.end_s] from video_path with ffmpeg
+    stream-copy (fast, no re-encode, but keyframe-snapped rather than
+    frame-accurate -- an explicitly accepted tradeoff, matching
+    clipmaker/clipper.py's extract_clip).
+    """
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    out_path = str(Path(out_dir) / output_filename(video_path, window))
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-ss", f"{window.start_s:.3f}",
+        "-to", f"{window.end_s:.3f}",
+        "-i", video_path,
+        "-c", "copy",
+        "-avoid_negative_ts", "make_zero",
+        out_path,
+    ]
+    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    return out_path
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Cut clips around a player's eliminations from a recorded "
+        "video, using exact timestamps from the match's .replay file instead of OCR.",
+    )
+    p.add_argument("--video", required=True, help="Path to the recorded video file")
+    p.add_argument("--replay", help="Path to a specific .replay file (default: newest in the Fortnite Demos folder)")
+    p.add_argument("--player-guid", help="Epic account GUID to filter eliminations by (default: config.json)")
+    p.add_argument("--pre-seconds", type=float, default=10.0, help="Seconds of clip before the elimination (default 10)")
+    p.add_argument("--post-seconds", type=float, default=7.0, help="Seconds of clip after the elimination (default 7)")
+    p.add_argument("--merge-gap-seconds", type=float, default=2.0, help="Merge clip windows within this many seconds of each other")
+    p.add_argument("--out", default="clips", help="Output directory for extracted clips")
+    p.add_argument("--manifest", help="Optional path to write a JSON manifest of clips/events")
+    p.add_argument("--dry-run", action="store_true", help="Compute clip windows only; skip ffmpeg extraction")
+    p.add_argument("--dotnet", default=str(DEFAULT_DOTNET), help="Path to the dotnet executable")
+    p.add_argument("--replay-parser", default=str(DEFAULT_REPLAY_PARSER), help="Path to the published replay-parser.dll")
+    p.add_argument("--config", default=str(DEFAULT_CONFIG), help="Path to config.json (for player_guid)")
+    return p
+
+
+def load_player_guid(args: argparse.Namespace) -> str:
+    if args.player_guid:
+        return args.player_guid.lower()
+
+    config_path = Path(args.config)
+    if not config_path.exists():
+        raise SystemExit(f"No --player-guid given and config not found: {config_path}")
+
+    config = json.loads(config_path.read_text())
+    guid = config.get("player_guid")
+    if not guid:
+        raise SystemExit(f"config.json at {config_path} has no 'player_guid' key")
+    return guid.lower()
+
+
+def run_replay_parser(args: argparse.Namespace) -> dict:
+    cmd = [args.dotnet, args.replay_parser]
+    if args.replay:
+        cmd.append(args.replay)
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"replay-parser failed: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def ffprobe_duration_s(video_path: str) -> float:
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "csv=p=0",
+        video_path,
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return float(result.stdout.strip())
+
+
+def video_start_epoch(video_path: str) -> float:
+    """Approximates the video's recording-start wall clock time as its last
+    modification time minus its duration -- there's no event ID shared
+    between a GSR recording and a .replay file, so this mtime-based estimate
+    is the correlation anchor between the two.
+    """
+    mtime = Path(video_path).stat().st_mtime
+    duration = ffprobe_duration_s(video_path)
+    return mtime - duration
+
+
+def match_start_epoch(match_start: str) -> float:
+    dt = datetime.datetime.strptime(match_start, "%Y-%m-%dT%H:%M:%S")
+    return time.mktime(dt.timetuple())
+
+
+def run(args: argparse.Namespace) -> int:
+    player_guid = load_player_guid(args)
+    replay_result = run_replay_parser(args)
+
+    duration = ffprobe_duration_s(args.video)
+    video_start = video_start_epoch(args.video)
+    match_start = replay_result.get("match_start")
+    if not match_start:
+        raise SystemExit(f"Replay has no parseable match_start in its filename: {replay_result['replay_path']}")
+
+    offset = match_start_epoch(match_start) - video_start
+
+    events: list[Event] = []
+    skipped_out_of_range = 0
+    for elim in replay_result["eliminations"]:
+        eliminator = (elim.get("eliminator") or "").lower()
+        if eliminator != player_guid:
+            continue
+
+        start_s = offset + elim["time_s"]
+        if start_s < 0 or start_s > duration:
+            skipped_out_of_range += 1
+            continue
+
+        events.append(Event(id="elim_single", label="Elimination", start_s=start_s))
+
+    print(f"Replay: {replay_result['replay_path']}")
+    print(f"Match start: {match_start}  Video/replay offset: {offset:+.2f}s")
+    print(f"{len(events)} of your eliminations in range"
+          + (f" ({skipped_out_of_range} outside this recording)" if skipped_out_of_range else ""))
+
+    windows = build_clip_windows(events, args.pre_seconds, args.post_seconds, args.merge_gap_seconds, duration)
+
+    print(f"{len(windows)} clip window(s):")
+    for w in windows:
+        print(f"  [{w.start_s:7.2f}s - {w.end_s:7.2f}s] {w.label}")
+
+    manifest_entries = []
+    for w in windows:
+        if args.dry_run:
+            clip_path = str(Path(args.out) / output_filename(args.video, w))
+        else:
+            clip_path = extract_clip(args.video, w, args.out)
+            print(f"  wrote {clip_path}")
+
+        manifest_entries.append({
+            "clip": clip_path,
+            "start_s": w.start_s,
+            "end_s": w.end_s,
+            "events": [{"id": e.id, "label": e.label, "start_s": e.start_s} for e in w.events],
+        })
+
+    if args.manifest:
+        Path(args.manifest).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.manifest).write_text(json.dumps(manifest_entries, indent=2))
+        print(f"Wrote manifest to {args.manifest}")
+
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    return run(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
