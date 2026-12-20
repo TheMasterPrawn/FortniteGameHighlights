@@ -182,8 +182,12 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
 ```
 
 - `player_guid` — your Epic account GUID, used to tell your own events apart
-  from the rest of the lobby (visible in Fortnite's own launch args /
-  `FortniteGame.log` auth lines; `setup.sh` prompts for this on first run).
+  from the rest of the lobby. `setup.sh` auto-detects this on first run from
+  Fortnite's own logs (the `-named_pipe=<guid>\Fortnite` launch argument it
+  records) and asks you to confirm it — Fortnite just needs to have been
+  launched at least once. Falls back to asking you to paste it by hand
+  (findable in `FortniteGame.log`'s `AccountId=` auth line) if detection
+  fails.
 - `capture.enabled` — master on/off switch (NVIDIA's "Capture highlights"
   toggle). Set `false` to stop cutting clips without stopping the service.
 - `capture.events` — which event types to capture, each independently

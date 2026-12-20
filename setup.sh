@@ -56,17 +56,47 @@ echo "Building replay-parser..."
 ( cd "$REPO_DIR/replay-parser" && "$DOTNET" publish -c Release -o bin/publish >/dev/null )
 ok "replay-parser built -> replay-parser/bin/publish/"
 
+# Looks for the player's Epic account GUID in Fortnite's own logs, where it
+# appears as a launch argument Fortnite records for its own deep-link
+# handling: `-named_pipe=<32 hex chars>\Fortnite`. Checks the live log first,
+# then backups newest-first, so this works whether or not Fortnite is
+# currently running -- it just needs to have been launched at least once.
+detect_player_guid() {
+    local logdir="$HOME/.local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Logs"
+    local f guid
+    for f in "$logdir/FortniteGame.log" $(ls -t "$logdir"/FortniteGame-backup-*.log 2>/dev/null); do
+        [ -f "$f" ] || continue
+        guid=$(grep -ohP -- '-named_pipe=\K[0-9a-fA-F]{32}(?=\\Fortnite)' "$f" 2>/dev/null | tail -1)
+        if [ -n "$guid" ]; then
+            echo "$guid"
+            return 0
+        fi
+    done
+    return 1
+}
+
 echo
 CONFIG_PATH="$REPO_DIR/config.json"
 if [ -f "$CONFIG_PATH" ]; then
     echo "config.json already exists, leaving it alone."
 else
     echo "Setting up config.json..."
-    echo "Your Epic account GUID identifies your own eliminations in a replay."
-    echo "Find it in FortniteGame.log: look for a line like"
-    echo '  LogEOSAuth: EOS_Auth_Login succeeded ... AccountId=<32 hex chars>'
-    read -rp "Enter your Epic account GUID: " PLAYER_GUID
-    [ -n "$PLAYER_GUID" ] || die "No GUID entered -- re-run setup.sh once you have it, or create config.json by hand."
+    PLAYER_GUID=""
+    DETECTED_GUID="$(detect_player_guid || true)"
+    if [ -n "$DETECTED_GUID" ]; then
+        read -rp "Detected your Epic account GUID from Fortnite's logs: $DETECTED_GUID -- use this? [Y/n] " CONFIRM
+        if [ -z "$CONFIRM" ] || [ "${CONFIRM,,}" = "y" ]; then
+            PLAYER_GUID="$DETECTED_GUID"
+        fi
+    fi
+    if [ -z "$PLAYER_GUID" ]; then
+        echo "Couldn't auto-detect your GUID (or you said no) -- Fortnite needs to have"
+        echo "been launched at least once on this machine for that to work."
+        echo "You can find it by hand in FortniteGame.log: look for a line like"
+        echo '  LogEOSAuth: EOS_Auth_Login succeeded ... AccountId=<32 hex chars>'
+        read -rp "Enter your Epic account GUID: " PLAYER_GUID
+        [ -n "$PLAYER_GUID" ] || die "No GUID entered -- re-run setup.sh once you have it, or create config.json by hand."
+    fi
 
     cat > "$CONFIG_PATH" <<EOF
 {
