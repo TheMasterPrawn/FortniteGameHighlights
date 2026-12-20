@@ -30,9 +30,11 @@ First complete, cross-machine-verified release.
   event toggles plus clip-timing spin boxes (with explanatory tooltips), a
   clips-folder shortcut and picker, service start/stop/restart, a language
   selector, and an About dialog with the version and project link.
-- Localization: the tray UI is translatable via `gettext`, defaulting to
-  British English (`en_GB`, the source text) with an auto-generated `en_PS`
-  pseudolocale for UI-layout QA. `tray/locale/build_locales.py` regenerates
+- Localization: the tray UI is translatable via plain JSON files (no
+  gettext/`.po`/compiler tooling, so it's approachable without i18n
+  experience), defaulting to British English (`en_GB`, the source text) with
+  an auto-generated `en_PS` pseudolocale for UI-layout QA.
+  `tray/locale/build_locales.py` regenerates
   both from the source whenever translatable strings change.
 - `setup.sh`: checks and (with confirmation) installs prerequisites
   (`ffmpeg` via the system package manager, the .NET SDK via Microsoft's

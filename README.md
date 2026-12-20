@@ -135,48 +135,62 @@ it ad hoc: `python3 tray/highlights_tray.py &`.
 
 ### Localization
 
-The tray's UI text is translatable via `gettext`. Default/source language is
-British English (`en_GB`) — that's the literal text written in the code, so
-it needs no catalog file. There's also an `en_PS` **pseudolocale**: a QA tool
-(not a real language) that brackets, pads, and accents every string
-(`"Elimination"` → `"[~~Èĺìmìñàţìòñ~~]"`) to surface UI-layout bugs —
-truncation, unexpected wrapping, encoding issues — that plain English text
-wouldn't expose. Switch between them from the tray menu's **Language**
-submenu, or by setting `"language"` in `config.json` to `"en_GB"` or
-`"en_PS"` directly. Either way, switching restarts the tray process to apply
-it (translated strings are only resolved once, at startup).
+The tray's UI text is translatable. No gettext/`.po`/compiler tooling —
+each language is just a flat JSON file under `tray/locale/` mapping the
+English source string to its translation, e.g.:
 
-Catalogs live under `tray/locale/`. If you add or change a translatable
-string in `highlights_tray.py` (every user-facing string is wrapped in
-`_("...")`), regenerate them with:
+```json
+{
+  "Capture enabled": "Capture activée",
+  "Open clips folder": "Ouvrir le dossier des clips"
+}
+```
+
+A string with no entry (or a language with no file at all) just falls back
+to the English text, so a translation never has to be complete to be useful.
+Default/source language is British English (`en_GB`) — that's the literal
+text written in the code, so it has no file of its own. There's also an
+`en_PS` **pseudolocale**: a QA tool (not a real language) that brackets,
+pads, and accents every string (`"Elimination"` → `"[~~Èĺìmìñàţìòñ~~]"`) to
+surface UI-layout bugs — truncation, unexpected wrapping, encoding issues —
+that plain English text wouldn't expose. Switch between languages from the
+tray menu's **Language** submenu, or by setting `"language"` in
+`config.json` directly. Either way, switching restarts the tray process to
+apply it (translations are only looked up once, at startup).
+
+If you add or change a translatable string in `highlights_tray.py` (every
+user-facing string is wrapped in `_("...")`), regenerate `template.json` and
+the pseudolocale with:
 
 ```
 python3 tray/locale/build_locales.py
 ```
 
 This re-extracts every `_("...")` string directly from the source (so it's
-always accurate, not hand-transcribed), rewrites the `en_PS` pseudolocale,
-and refreshes `highlights_tray.pot` — the template used for adding a real
-translation, below. Requires `msgfmt` (GNU gettext) to compile the `.mo`
-file; only needed when regenerating, not at runtime.
+always accurate, not hand-transcribed) and rewrites `tray/locale/template.json`
+(English → English, ready to translate) and `tray/locale/en_PS.json`. No
+other tools needed — it's pure Python/stdlib.
 
 #### Adding a language
 
-1. Make sure `highlights_tray.pot` is current (run `build_locales.py` above
-   if you've changed any UI strings since it was last generated).
-2. Copy it into place for your language code (e.g. `fr_FR`):
+1. Make sure `template.json` is current (run `build_locales.py` above if
+   you've changed any UI strings since it was last generated).
+2. Copy it to your language code (e.g. `fr_FR` for French):
    ```
-   mkdir -p tray/locale/fr_FR/LC_MESSAGES
-   cp tray/locale/highlights_tray.pot tray/locale/fr_FR/LC_MESSAGES/highlights_tray.po
+   cp tray/locale/template.json tray/locale/fr_FR.json
    ```
-3. Edit that `.po` file, filling in each empty `msgstr ""` with the
-   translated text for the `msgid` above it. Leave the `msgid` lines alone —
-   they're how gettext matches a string back to its translation.
-4. Compile it:
+3. Open `fr_FR.json` and replace each **value** with your translation,
+   leaving the **key** (the English original) untouched — that's how the
+   app matches a string back to its translation:
+   ```json
+   {
+     "Capture enabled": "Capture activée",
+     "Close": "Fermer"
+   }
    ```
-   msgfmt -o tray/locale/fr_FR/LC_MESSAGES/highlights_tray.mo tray/locale/fr_FR/LC_MESSAGES/highlights_tray.po
-   ```
-5. Add the language to `AVAILABLE_LANGUAGES` near the top of
+   You don't have to translate every line — anything left in English (or
+   simply deleted from the file) just displays in English.
+4. Add the language to `AVAILABLE_LANGUAGES` near the top of
    `tray/highlights_tray.py`:
    ```python
    AVAILABLE_LANGUAGES = [
@@ -185,14 +199,12 @@ file; only needed when regenerating, not at runtime.
        ("fr_FR", "Français"),
    ]
    ```
-6. Restart the tray (or pick it from the Language menu) to see it applied.
+5. Restart the tray (or pick it from the Language menu) to see it applied.
 
 If UI strings change later, re-running `build_locales.py` only touches
-`highlights_tray.pot` and the `en_PS` pseudolocale — it won't update other
-languages' `.po` files for you. Diff the regenerated `.pot` against a
-language's `.po` by hand (or with `msgmerge`, if you have it) to find new or
-changed `msgid`s that need translating, then recompile with `msgfmt` as in
-step 4.
+`template.json` and `en_PS.json` — it won't update other languages' files
+for you. Diff the regenerated `template.json` against your language's file
+to find new or changed strings that need translating.
 
 ## Running it manually
 

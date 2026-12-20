@@ -8,7 +8,6 @@ using the tray menu stay in sync.
 """
 from __future__ import annotations
 
-import gettext
 import json
 import os
 import subprocess
@@ -34,11 +33,11 @@ REFRESH_INTERVAL_MS = 3000
 
 VERSION = VERSION_PATH.read_text().strip() if VERSION_PATH.exists() else "unknown"
 
-GETTEXT_DOMAIN = "highlights_tray"
 DEFAULT_LANGUAGE = "en_GB"
 # (language code, display name). en_GB is the source language the code's own
-# strings are written in, so it has no catalog under locale/ -- gettext just
-# falls back to returning them unchanged, which is already correct.
+# strings are written in, so it has no translation file under locale/ --
+# lookups just fall back to the original (English) text, which is already
+# correct for it.
 AVAILABLE_LANGUAGES = [
     ("en_GB", "English (UK)"),
     ("en_PS", "Pseudo (en-PS)"),
@@ -54,10 +53,26 @@ def _read_language_setting() -> str:
         return DEFAULT_LANGUAGE
 
 
+def _load_translations(language: str) -> dict:
+    """Each language is just a flat JSON file mapping the English source
+    string to its translation -- no compiler, no special syntax, so
+    contributors unfamiliar with gettext/.po tooling can still add one.
+    """
+    path = LOCALE_DIR / f"{language}.json"
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
 CURRENT_LANGUAGE = _read_language_setting()
-_ = gettext.translation(
-    GETTEXT_DOMAIN, localedir=str(LOCALE_DIR), languages=[CURRENT_LANGUAGE], fallback=True,
-).gettext
+_TRANSLATIONS = _load_translations(CURRENT_LANGUAGE)
+
+
+def _(s: str) -> str:
+    return _TRANSLATIONS.get(s, s)
 
 EVENT_TOGGLES = [
     ("elimination", _("Elimination")),
