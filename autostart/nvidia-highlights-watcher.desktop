@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fortnite Highlights Watcher
+Comment=Starts the watcher that auto-cuts elimination clips when a Fortnite match ends
+Exec=systemctl --user start nvidia-highlights-watcher.service
+Terminal=false
+Hidden=false

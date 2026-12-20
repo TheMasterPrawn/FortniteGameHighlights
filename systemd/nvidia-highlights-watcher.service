@@ -1,0 +1,13 @@
+[Unit]
+Description=Fortnite highlights watcher (auto-cuts elimination clips on match end)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/rob/projects/nvidia-highlights/watcher/watcher.py
+WorkingDirectory=/home/rob/projects/nvidia-highlights
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
