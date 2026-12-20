@@ -37,19 +37,43 @@ signal/CLI interface.
 - `config.json` — `player_guid`, the Epic account GUID to filter eliminations
   by (visible in Fortnite's own launch args / `FortniteGame.log` auth lines).
 - `clips/` — output directory for auto-cut clips (gitignored).
+- `systemd/`, `autostart/` — systemd user service + desktop-autostart entry
+  for running the watcher automatically at login (see "Running it" below).
 
 ## Running it
 
-Start GSR in full continuous-recording mode, then:
+Start GSR in full continuous-recording mode, then run the watcher either
+ad hoc or as a systemd user service (recommended).
+
+### Ad hoc
 
 ```
 python3 watcher/watcher.py
 ```
 
-It logs to stdout; run it under a terminal, `nohup`, or (not yet set up) a
-systemd user service following `gsrsetup`'s pattern of pairing the unit with
-a desktop-autostart entry, since a bare `systemctl --user enable` doesn't
-reliably autostart at login on this machine.
+It logs to stdout; run it under a terminal, `nohup`, or `screen`/`tmux`.
+
+### As a systemd user service (autostart at login)
+
+Follows `gsrsetup`'s pattern: a systemd unit for the long-running process,
+paired with a Cinnamon `.desktop` autostart entry, since a bare
+`systemctl --user enable` doesn't reliably autostart at login on this
+machine — the desktop entry is what actually triggers the start.
+
+```
+mkdir -p ~/.config/systemd/user ~/.config/autostart
+cp systemd/nvidia-highlights-watcher.service ~/.config/systemd/user/
+cp autostart/nvidia-highlights-watcher.desktop ~/.config/autostart/
+systemctl --user daemon-reload
+systemctl --user enable --now nvidia-highlights-watcher.service
+```
+
+Check status / logs:
+
+```
+systemctl --user status nvidia-highlights-watcher.service
+journalctl --user -u nvidia-highlights-watcher.service -f
+```
 
 Each tool can also be run standalone for manual/offline use — see
 `replay-parser --help` and `clip_from_replay.py --help`.
