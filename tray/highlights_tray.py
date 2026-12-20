@@ -35,6 +35,13 @@ EVENT_TOGGLES = [
     ("win", "Win"),
 ]
 
+# (config key, label, default, min, max)
+CLIP_SETTINGS = [
+    ("pre_seconds", "Pre-roll (seconds)", 10, 0, 120),
+    ("post_seconds", "Post-roll (seconds)", 7, 0, 120),
+    ("merge_gap_seconds", "Merge gap (seconds)", 2, 0, 60),
+]
+
 # Icon names resolve against ICONS_DIR (registered via set_icon_theme_path),
 # not the system icon theme -- these are custom loot-llama silhouettes, not
 # stock icons. Green = watching and capturing; gray = watcher running but
@@ -79,9 +86,10 @@ class EventSettingsWindow(Gtk.Window):
     having to reopen the tray. A window has no such limit.
     """
 
-    def __init__(self, on_change) -> None:
+    def __init__(self, on_event_change, on_clip_change) -> None:
         super().__init__(title="Fortnite Highlights -- Capture Settings")
-        self.on_change = on_change
+        self.on_event_change = on_event_change
+        self.on_clip_change = on_clip_change
         self.set_border_width(12)
         self.set_resizable(False)
         self.connect("delete-event", lambda *_: self.hide_on_delete())
@@ -96,22 +104,43 @@ class EventSettingsWindow(Gtk.Window):
             box.pack_start(check, False, False, 0)
             self.check_buttons[key] = check
 
+        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 6)
+
+        self.spin_buttons: dict[str, Gtk.SpinButton] = {}
+        for key, label, default, lower, upper in CLIP_SETTINGS:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+            adjustment = Gtk.Adjustment(value=default, lower=lower, upper=upper, step_increment=1, page_increment=5)
+            spin = Gtk.SpinButton(adjustment=adjustment, numeric=True)
+            spin.set_digits(0)
+            spin.connect("value-changed", self.on_spin_changed, key)
+            row.pack_start(spin, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            self.spin_buttons[key] = spin
+
         close_button = Gtk.Button(label="Close")
         close_button.connect("clicked", lambda *_: self.hide())
         box.pack_start(close_button, False, False, 6)
 
         self._suppress = False
 
-    def refresh(self, events: dict) -> None:
+    def refresh(self, events: dict, clip_cfg: dict) -> None:
         self._suppress = True
         for key, check in self.check_buttons.items():
             check.set_active(bool(events.get(key, False)))
+        for key, _label, default, _lower, _upper in CLIP_SETTINGS:
+            self.spin_buttons[key].set_value(clip_cfg.get(key, default))
         self._suppress = False
 
     def on_toggled(self, check: Gtk.CheckButton, key: str) -> None:
         if self._suppress:
             return
-        self.on_change(key, check.get_active())
+        self.on_event_change(key, check.get_active())
+
+    def on_spin_changed(self, spin: Gtk.SpinButton, key: str) -> None:
+        if self._suppress:
+            return
+        self.on_clip_change(key, spin.get_value_as_int())
 
 
 class HighlightsTray:
@@ -124,7 +153,7 @@ class HighlightsTray:
         self.indicator.set_icon_theme_path(str(ICONS_DIR))
         self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
 
-        self.settings_window = EventSettingsWindow(self.on_event_changed)
+        self.settings_window = EventSettingsWindow(self.on_event_changed, self.on_clip_changed)
 
         self._suppress_toggle_signals = False
         self.menu = Gtk.Menu()
@@ -183,11 +212,12 @@ class HighlightsTray:
         active = watcher_is_active()
         capture_enabled = config.get("capture", {}).get("enabled", True)
         events = config.get("capture", {}).get("events", {})
+        clip_cfg = config.get("clip", {})
 
         self._suppress_toggle_signals = True
         self.capture_item.set_active(capture_enabled)
         self._suppress_toggle_signals = False
-        self.settings_window.refresh(events)
+        self.settings_window.refresh(events, clip_cfg)
 
         self.capture_item.set_sensitive(active)
         self.settings_item.set_sensitive(active and capture_enabled)
@@ -242,6 +272,12 @@ class HighlightsTray:
         config = load_config()
         events = config.setdefault("capture", {}).setdefault("events", {})
         events[key] = value
+        save_config(config)
+        self.refresh()
+
+    def on_clip_changed(self, key: str, value: int) -> None:
+        config = load_config()
+        config.setdefault("clip", {})[key] = value
         save_config(config)
         self.refresh()
 

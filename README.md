@@ -117,8 +117,9 @@ glance:
 Its menu has:
 - **Capture enabled** — the master on/off switch
 - **Event settings...** — opens a small window with checkboxes for all 7
-  event types (see "Configuring"). This is a real window rather than more
-  menu checkboxes because an AppIndicator menu closes after any single item
+  event types, plus spin boxes for `clip.pre_seconds`/`post_seconds`/
+  `merge_gap_seconds` (see "Configuring"). This is a real window rather than
+  more menu items because an AppIndicator menu closes after any single item
   is clicked, so a menu full of checkboxes could only ever have one changed
   per click before needing to reopen it — a window has no such limit.
 - **Open clips folder** — opens `clip.output_dir` in your file manager
