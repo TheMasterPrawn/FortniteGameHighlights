@@ -54,6 +54,9 @@ GPU Screen Recorder, and the tray icon's GTK dependencies), builds
 `replay-parser`, creates `config.json` on first run (auto-detecting your Epic
 account GUID from Fortnite's own logs), and installs + starts the watcher as
 a systemd user service, plus autostart entries for the watcher and tray icon.
+If `ffmpeg`/`ffprobe` are missing, it offers to install them itself via
+whichever of apt/dnf/pacman/zypper is on the system (asks first, since that
+needs `sudo`).
 
 Prerequisites it won't install for you:
 - **.NET 10 SDK** — https://dotnet.microsoft.com/download

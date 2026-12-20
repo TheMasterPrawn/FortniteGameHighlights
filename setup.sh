@@ -18,16 +18,52 @@ echo "Checking prerequisites..."
 [ -n "$PYTHON3" ] || die "python3 not found on PATH"
 ok "python3: $PYTHON3"
 
-command -v ffmpeg >/dev/null 2>&1 || die "ffmpeg not found on PATH (needed to cut clips)"
-command -v ffprobe >/dev/null 2>&1 || die "ffprobe not found on PATH (needed to cut clips)"
+has_ffmpeg() { command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; }
+
+if ! has_ffmpeg; then
+    warn "ffmpeg/ffprobe not found (needed to cut clips)"
+    PKG_INSTALL=""
+    if command -v apt-get >/dev/null 2>&1; then PKG_INSTALL="sudo apt-get install -y ffmpeg"
+    elif command -v dnf >/dev/null 2>&1; then PKG_INSTALL="sudo dnf install -y ffmpeg"
+    elif command -v pacman >/dev/null 2>&1; then PKG_INSTALL="sudo pacman -S --noconfirm ffmpeg"
+    elif command -v zypper >/dev/null 2>&1; then PKG_INSTALL="sudo zypper install -y ffmpeg"
+    fi
+
+    if [ -n "$PKG_INSTALL" ]; then
+        read -rp "Install it now with: $PKG_INSTALL ? [Y/n] " CONFIRM
+        if [ -z "$CONFIRM" ] || [ "${CONFIRM,,}" = "y" ]; then
+            $PKG_INSTALL
+        fi
+    else
+        warn "No supported package manager detected (apt/dnf/pacman/zypper)."
+    fi
+
+    has_ffmpeg || die "ffmpeg/ffprobe still not found. Install it manually (e.g. 'sudo apt install ffmpeg') and re-run setup.sh."
+fi
 ok "ffmpeg / ffprobe found"
 
 DOTNET="$(command -v dotnet || true)"
 if [ -z "$DOTNET" ] && [ -x "$HOME/.dotnet/dotnet" ]; then
     DOTNET="$HOME/.dotnet/dotnet"
 fi
+
+if [ -z "$DOTNET" ]; then
+    warn ".NET SDK not found (replay-parser needs it to build)."
+    command -v curl >/dev/null 2>&1 || die "curl not found -- needed to fetch Microsoft's .NET install script. Install curl, or install the .NET 10 SDK yourself (https://dotnet.microsoft.com/download), then re-run setup.sh."
+    read -rp "Install it now via Microsoft's official install script, into ~/.dotnet (no sudo needed)? [Y/n] " CONFIRM
+    if [ -z "$CONFIRM" ] || [ "${CONFIRM,,}" = "y" ]; then
+        DOTNET_INSTALL_SCRIPT="$(mktemp)"
+        curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$DOTNET_INSTALL_SCRIPT"
+        bash "$DOTNET_INSTALL_SCRIPT" --channel 10.0
+        rm -f "$DOTNET_INSTALL_SCRIPT"
+        [ -x "$HOME/.dotnet/dotnet" ] && DOTNET="$HOME/.dotnet/dotnet"
+    fi
+fi
 [ -n "$DOTNET" ] || die ".NET SDK not found. Install the .NET 10 SDK (https://dotnet.microsoft.com/download) -- replay-parser needs it to build."
 ok ".NET SDK: $DOTNET ($("$DOTNET" --version))"
+if [[ "$DOTNET" == "$HOME/.dotnet/dotnet" ]] && ! command -v dotnet >/dev/null 2>&1; then
+    warn "~/.dotnet isn't on your PATH -- add 'export PATH=\"\$HOME/.dotnet:\$PATH\"' to your shell rc if you want to run 'dotnet' directly outside this project."
+fi
 
 if flatpak list 2>/dev/null | grep -q com.dec05eba.gpu_screen_recorder; then
     ok "GPU Screen Recorder (flatpak) found"
