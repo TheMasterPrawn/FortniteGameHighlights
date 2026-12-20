@@ -27,18 +27,33 @@ signal/CLI interface.
 
 ## Setup
 
+**Recommended — clone it yourself and read `setup.sh` before running it:**
+
 ```
-git clone <this repo>
+git clone https://github.com/TheMasterPrawn/FortniteGameHighlights.git
 cd FortniteGameHighlights
 ./setup.sh
 ```
 
+**One-liner**, if you'd rather skip the manual clone — this fetches and runs
+[`install.sh`](install.sh), which clones the repo into `~/FortniteGameHighlights`
+(or a directory you pass as an argument) and hands off to `setup.sh`:
+
+```
+bash <(curl -fsSL https://raw.githubusercontent.com/TheMasterPrawn/FortniteGameHighlights/main/install.sh)
+```
+
+Piping a script straight from the internet into a shell means you're trusting
+it sight-unseen — reasonable for a quick setup, but there's no downside to
+reading `install.sh` and `setup.sh` first if you'd rather not. Re-running
+either way is safe: `install.sh` updates an existing checkout instead of
+re-cloning, and `setup.sh` won't touch an existing `config.json`.
+
 `setup.sh` checks prerequisites (`python3`, `ffmpeg`/`ffprobe`, the .NET SDK,
 GPU Screen Recorder, and the tray icon's GTK dependencies), builds
-`replay-parser`, creates `config.json` on first run (it'll ask for your Epic
-account GUID), and installs + starts the watcher as a systemd user service,
-plus autostart entries for the watcher and tray icon. It's safe to re-run —
-it won't touch an existing `config.json`.
+`replay-parser`, creates `config.json` on first run (auto-detecting your Epic
+account GUID from Fortnite's own logs), and installs + starts the watcher as
+a systemd user service, plus autostart entries for the watcher and tray icon.
 
 Prerequisites it won't install for you:
 - **.NET 10 SDK** — https://dotnet.microsoft.com/download
