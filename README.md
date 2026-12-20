@@ -108,7 +108,7 @@ spirit to GPU Screen Recorder's own tray icon — a quick-access front end for
 the same settings in `config.json`, not a separate config store. Hand-editing
 `config.json` and using the tray stay in sync either way.
 
-The icon itself is a unicorn silhouette whose color reflects status at a
+The icon itself is a loot-llama silhouette whose color reflects status at a
 glance:
 - **Green** — watcher running, capture enabled
 - **Gray** — watcher running, capture disabled (`capture.enabled: false`)

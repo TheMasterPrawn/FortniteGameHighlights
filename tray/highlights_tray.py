@@ -36,12 +36,12 @@ EVENT_TOGGLES = [
 ]
 
 # Icon names resolve against ICONS_DIR (registered via set_icon_theme_path),
-# not the system icon theme -- these are custom unicorn silhouettes, not
+# not the system icon theme -- these are custom loot-llama silhouettes, not
 # stock icons. Green = watching and capturing; gray = watcher running but
 # capture.enabled is off; red = the watcher service itself isn't running.
-ICON_CAPTURING = "unicorn-green"
-ICON_PAUSED = "unicorn-gray"
-ICON_STOPPED = "unicorn-red"
+ICON_CAPTURING = "llama-green"
+ICON_PAUSED = "llama-gray"
+ICON_STOPPED = "llama-red"
 
 
 def load_config() -> dict:
