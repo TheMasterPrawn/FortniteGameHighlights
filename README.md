@@ -4,6 +4,7 @@ A Linux equivalent of NVIDIA Highlights for Fortnite: automatic, event-triggered
 elimination clips, built as an external watcher outside the EAC-protected game
 process. Works with GPU Screen Recorder (GSR) as the recording backend, on
 both NVIDIA and AMD. Background and design history: [spec.md](spec.md).
+Current version: see [`VERSION`](VERSION); release notes: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
@@ -123,12 +124,75 @@ Its menu has:
   is clicked, so a menu full of checkboxes could only ever have one changed
   per click before needing to reopen it — a window has no such limit.
 - **Open clips folder** — opens `clip.output_dir` in your file manager
+- **Language** — see "Localization" below
 - **Start / Stop / Restart watcher** — controls the systemd service directly
+- **About...** — version (from [`VERSION`](VERSION)) and a link to this repo
 - **Quit tray icon** — exits the tray process only, not the watcher service
 
 If run via `setup.sh`, it autostarts at login (a Cinnamon/XApp-style `.desktop`
 autostart entry, same mechanism as the watcher — see below). You can also run
 it ad hoc: `python3 tray/highlights_tray.py &`.
+
+### Localization
+
+The tray's UI text is translatable via `gettext`. Default/source language is
+British English (`en_GB`) — that's the literal text written in the code, so
+it needs no catalog file. There's also an `en_PS` **pseudolocale**: a QA tool
+(not a real language) that brackets, pads, and accents every string
+(`"Elimination"` → `"[~~Èĺìmìñàţìòñ~~]"`) to surface UI-layout bugs —
+truncation, unexpected wrapping, encoding issues — that plain English text
+wouldn't expose. Switch between them from the tray menu's **Language**
+submenu, or by setting `"language"` in `config.json` to `"en_GB"` or
+`"en_PS"` directly. Either way, switching restarts the tray process to apply
+it (translated strings are only resolved once, at startup).
+
+Catalogs live under `tray/locale/`. If you add or change a translatable
+string in `highlights_tray.py` (every user-facing string is wrapped in
+`_("...")`), regenerate them with:
+
+```
+python3 tray/locale/build_locales.py
+```
+
+This re-extracts every `_("...")` string directly from the source (so it's
+always accurate, not hand-transcribed), rewrites the `en_PS` pseudolocale,
+and refreshes `highlights_tray.pot` — the template used for adding a real
+translation, below. Requires `msgfmt` (GNU gettext) to compile the `.mo`
+file; only needed when regenerating, not at runtime.
+
+#### Adding a language
+
+1. Make sure `highlights_tray.pot` is current (run `build_locales.py` above
+   if you've changed any UI strings since it was last generated).
+2. Copy it into place for your language code (e.g. `fr_FR`):
+   ```
+   mkdir -p tray/locale/fr_FR/LC_MESSAGES
+   cp tray/locale/highlights_tray.pot tray/locale/fr_FR/LC_MESSAGES/highlights_tray.po
+   ```
+3. Edit that `.po` file, filling in each empty `msgstr ""` with the
+   translated text for the `msgid` above it. Leave the `msgid` lines alone —
+   they're how gettext matches a string back to its translation.
+4. Compile it:
+   ```
+   msgfmt -o tray/locale/fr_FR/LC_MESSAGES/highlights_tray.mo tray/locale/fr_FR/LC_MESSAGES/highlights_tray.po
+   ```
+5. Add the language to `AVAILABLE_LANGUAGES` near the top of
+   `tray/highlights_tray.py`:
+   ```python
+   AVAILABLE_LANGUAGES = [
+       ("en_GB", "English (UK)"),
+       ("en_PS", "Pseudo (en-PS)"),
+       ("fr_FR", "Français"),
+   ]
+   ```
+6. Restart the tray (or pick it from the Language menu) to see it applied.
+
+If UI strings change later, re-running `build_locales.py` only touches
+`highlights_tray.pot` and the `en_PS` pseudolocale — it won't update other
+languages' `.po` files for you. Diff the regenerated `.pot` against a
+language's `.po` by hand (or with `msgmerge`, if you have it) to find new or
+changed `msgid`s that need translating, then recompile with `msgfmt` as in
+step 4.
 
 ## Running it manually
 
@@ -179,6 +243,7 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
 ```json
 {
   "player_guid": "...",
+  "language": "en_GB",
   "capture": {
     "enabled": true,
     "events": {
@@ -207,6 +272,8 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
   launched at least once. Falls back to asking you to paste it by hand
   (findable in `FortniteGame.log`'s `AccountId=` auth line) if detection
   fails.
+- `language` — tray UI language: `en_GB` (default) or `en_PS` (pseudolocale,
+  see "Localization" above). Also settable from the tray's Language menu.
 - `capture.enabled` — master on/off switch (NVIDIA's "Capture highlights"
   toggle). Set `false` to stop cutting clips without stopping the service.
 - `capture.events` — which event types to capture, each independently

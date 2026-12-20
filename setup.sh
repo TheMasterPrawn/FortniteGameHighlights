@@ -137,6 +137,7 @@ else
     cat > "$CONFIG_PATH" <<EOF
 {
   "player_guid": "$(echo "$PLAYER_GUID" | tr '[:upper:]' '[:lower:]')",
+  "language": "en_GB",
   "capture": {
     "enabled": true,
     "events": {

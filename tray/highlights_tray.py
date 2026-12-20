@@ -8,38 +8,81 @@ using the tray menu stay in sync.
 """
 from __future__ import annotations
 
+import gettext
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("AyatanaAppIndicator3", "0.1")
+gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3  # noqa: E402
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 ICONS_DIR = Path(__file__).resolve().parent / "icons"
+LOCALE_DIR = Path(__file__).resolve().parent / "locale"
+VERSION_PATH = PROJECT_ROOT / "VERSION"
+PROJECT_URL = "https://github.com/TheMasterPrawn/FortniteGameHighlights"
 SERVICE_NAME = "nvidia-highlights-watcher.service"
 REFRESH_INTERVAL_MS = 3000
 
-EVENT_TOGGLES = [
-    ("elimination", "Elimination"),
-    ("double_elimination", "Double Elimination"),
-    ("triple_elimination", "Triple Elimination"),
-    ("multi_elimination", "Multi Elimination"),
-    ("down", "Down"),
-    ("eliminated", "Eliminated"),
-    ("win", "Win"),
+VERSION = VERSION_PATH.read_text().strip() if VERSION_PATH.exists() else "unknown"
+
+GETTEXT_DOMAIN = "highlights_tray"
+DEFAULT_LANGUAGE = "en_GB"
+# (language code, display name). en_GB is the source language the code's own
+# strings are written in, so it has no catalog under locale/ -- gettext just
+# falls back to returning them unchanged, which is already correct.
+AVAILABLE_LANGUAGES = [
+    ("en_GB", "English (UK)"),
+    ("en_PS", "Pseudo (en-PS)"),
 ]
 
-# (config key, label, default, min, max)
+
+def _read_language_setting() -> str:
+    if not CONFIG_PATH.exists():
+        return DEFAULT_LANGUAGE
+    try:
+        return json.loads(CONFIG_PATH.read_text()).get("language", DEFAULT_LANGUAGE)
+    except (json.JSONDecodeError, OSError):
+        return DEFAULT_LANGUAGE
+
+
+CURRENT_LANGUAGE = _read_language_setting()
+_ = gettext.translation(
+    GETTEXT_DOMAIN, localedir=str(LOCALE_DIR), languages=[CURRENT_LANGUAGE], fallback=True,
+).gettext
+
+EVENT_TOGGLES = [
+    ("elimination", _("Elimination")),
+    ("double_elimination", _("Double Elimination")),
+    ("triple_elimination", _("Triple Elimination")),
+    ("multi_elimination", _("Multi Elimination")),
+    ("down", _("Down")),
+    ("eliminated", _("Eliminated")),
+    ("win", _("Win")),
+]
+
+# (config key, label, default, min, max, tooltip)
 CLIP_SETTINGS = [
-    ("pre_seconds", "Pre-roll (seconds)", 10, 0, 120),
-    ("post_seconds", "Post-roll (seconds)", 7, 0, 120),
-    ("merge_gap_seconds", "Merge gap (seconds)", 2, 0, 60),
+    ("pre_seconds", _("Pre-roll (seconds)"), 10, 0, 120,
+     _("How many seconds of video to keep before the event.")),
+    ("post_seconds", _("Post-roll (seconds)"), 7, 0, 120,
+     _("How many seconds of video to keep after the event.")),
+    ("merge_gap_seconds", _("Merge gap (seconds)"), 2, 0, 60,
+     _("Two of your kills within this many seconds of each other count as one "
+       "streak (Double/Triple/Multi Elimination) instead of separate single "
+       "eliminations.\n\n"
+       "Also controls whether two nearby events share one clip instead of "
+       "two: because of the pre/post-roll padding above, two events can "
+       "actually be up to pre-roll + post-roll + this value apart in-game "
+       "and still end up merged into a single (correspondingly longer) clip.")),
 ]
 
 # Icon names resolve against ICONS_DIR (registered via set_icon_theme_path),
@@ -87,7 +130,7 @@ class EventSettingsWindow(Gtk.Window):
     """
 
     def __init__(self, on_event_change, on_clip_change) -> None:
-        super().__init__(title="Fortnite Highlights -- Capture Settings")
+        super().__init__(title=_("Fortnite Highlights -- Capture Settings"))
         self.on_event_change = on_event_change
         self.on_clip_change = on_clip_change
         self.set_border_width(12)
@@ -107,18 +150,21 @@ class EventSettingsWindow(Gtk.Window):
         box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 6)
 
         self.spin_buttons: dict[str, Gtk.SpinButton] = {}
-        for key, label, default, lower, upper in CLIP_SETTINGS:
+        for key, label, default, lower, upper, tooltip in CLIP_SETTINGS:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+            label_widget = Gtk.Label(label=label, xalign=0)
+            label_widget.set_tooltip_text(tooltip)
+            row.pack_start(label_widget, True, True, 0)
             adjustment = Gtk.Adjustment(value=default, lower=lower, upper=upper, step_increment=1, page_increment=5)
             spin = Gtk.SpinButton(adjustment=adjustment, numeric=True)
             spin.set_digits(0)
+            spin.set_tooltip_text(tooltip)
             spin.connect("value-changed", self.on_spin_changed, key)
             row.pack_start(spin, False, False, 0)
             box.pack_start(row, False, False, 0)
             self.spin_buttons[key] = spin
 
-        close_button = Gtk.Button(label="Close")
+        close_button = Gtk.Button(label=_("Close"))
         close_button.connect("clicked", lambda *_: self.hide())
         box.pack_start(close_button, False, False, 6)
 
@@ -128,7 +174,7 @@ class EventSettingsWindow(Gtk.Window):
         self._suppress = True
         for key, check in self.check_buttons.items():
             check.set_active(bool(events.get(key, False)))
-        for key, _label, default, _lower, _upper in CLIP_SETTINGS:
+        for key, _label, default, _lower, _upper, _tooltip in CLIP_SETTINGS:
             self.spin_buttons[key].set_value(clip_cfg.get(key, default))
         self._suppress = False
 
@@ -163,41 +209,51 @@ class HighlightsTray:
         self.menu.append(self.status_item)
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        self.capture_item = Gtk.CheckMenuItem(label="Capture enabled")
+        self.capture_item = Gtk.CheckMenuItem(label=_("Capture enabled"))
         self.capture_item.connect("toggled", self.on_capture_toggled)
         self.menu.append(self.capture_item)
 
-        self.settings_item = Gtk.MenuItem(label="Event settings...")
+        self.settings_item = Gtk.MenuItem(label=_("Event settings..."))
         self.settings_item.connect("activate", self.on_open_settings)
         self.menu.append(self.settings_item)
 
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        clips_item = Gtk.MenuItem(label="Open clips folder")
+        clips_item = Gtk.MenuItem(label=_("Open clips folder"))
         clips_item.connect("activate", self.on_open_clips)
         self.menu.append(clips_item)
 
-        change_clips_item = Gtk.MenuItem(label="Change clips folder...")
+        change_clips_item = Gtk.MenuItem(label=_("Change clips folder..."))
         change_clips_item.connect("activate", self.on_change_clips_folder)
         self.menu.append(change_clips_item)
 
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        self.start_item = Gtk.MenuItem(label="Start watcher")
+        language_item = Gtk.MenuItem(label=_("Language"))
+        language_item.set_submenu(self._build_language_submenu())
+        self.menu.append(language_item)
+
+        self.menu.append(Gtk.SeparatorMenuItem())
+
+        self.start_item = Gtk.MenuItem(label=_("Start watcher"))
         self.start_item.connect("activate", lambda *_: self.on_service_action("start"))
         self.menu.append(self.start_item)
 
-        self.stop_item = Gtk.MenuItem(label="Stop watcher")
+        self.stop_item = Gtk.MenuItem(label=_("Stop watcher"))
         self.stop_item.connect("activate", lambda *_: self.on_service_action("stop"))
         self.menu.append(self.stop_item)
 
-        restart_item = Gtk.MenuItem(label="Restart watcher")
+        restart_item = Gtk.MenuItem(label=_("Restart watcher"))
         restart_item.connect("activate", lambda *_: self.on_service_action("restart"))
         self.menu.append(restart_item)
 
         self.menu.append(Gtk.SeparatorMenuItem())
 
-        quit_item = Gtk.MenuItem(label="Quit tray icon")
+        about_item = Gtk.MenuItem(label=_("About..."))
+        about_item.connect("activate", self.on_about)
+        self.menu.append(about_item)
+
+        quit_item = Gtk.MenuItem(label=_("Quit tray icon"))
         quit_item.connect("activate", lambda *_: Gtk.main_quit())
         self.menu.append(quit_item)
 
@@ -206,6 +262,31 @@ class HighlightsTray:
 
         self.refresh()
         GLib.timeout_add(REFRESH_INTERVAL_MS, self.refresh)
+
+    def _build_language_submenu(self) -> Gtk.Menu:
+        submenu = Gtk.Menu()
+        group = None
+        for code, display_name in AVAILABLE_LANGUAGES:
+            item = Gtk.RadioMenuItem.new_with_label(group, display_name)
+            if group is None:
+                group = item.get_group()
+            if code == CURRENT_LANGUAGE:
+                item.set_active(True)
+            item.connect("toggled", self.on_language_toggled, code)
+            submenu.append(item)
+        submenu.show_all()
+        return submenu
+
+    def on_language_toggled(self, item: Gtk.RadioMenuItem, code: str) -> None:
+        if not item.get_active() or code == CURRENT_LANGUAGE:
+            return
+        config = load_config()
+        config["language"] = code
+        save_config(config)
+        # Translated strings are only looked up once, at module import time,
+        # so switching languages needs a fresh process rather than re-walking
+        # every widget to re-set its label.
+        os.execv(sys.executable, [sys.executable] + sys.argv)
 
     def refresh(self) -> bool:
         config = load_config()
@@ -225,11 +306,11 @@ class HighlightsTray:
         self.stop_item.set_sensitive(active)
 
         if not active:
-            icon, status = ICON_STOPPED, "Watcher: stopped"
+            icon, status = ICON_STOPPED, _("Watcher: stopped")
         elif not capture_enabled:
-            icon, status = ICON_PAUSED, "Watcher: running, capture off"
+            icon, status = ICON_PAUSED, _("Watcher: running, capture off")
         else:
-            icon, status = ICON_CAPTURING, "Watcher: running, capturing"
+            icon, status = ICON_CAPTURING, _("Watcher: running, capturing")
         self.indicator.set_icon_full(icon, status)
         self.status_item.set_label(status)
 
@@ -289,10 +370,10 @@ class HighlightsTray:
         current_dir = Path(config.get("clip", {}).get("output_dir", "clips")).expanduser()
 
         dialog = Gtk.FileChooserDialog(
-            title="Choose clips folder",
+            title=_("Choose clips folder"),
             action=Gtk.FileChooserAction.SELECT_FOLDER,
         )
-        dialog.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Select", Gtk.ResponseType.OK)
+        dialog.add_buttons(_("_Cancel"), Gtk.ResponseType.CANCEL, _("_Select"), Gtk.ResponseType.OK)
         dialog.set_current_folder(str(current_dir if current_dir.exists() else Path.home()))
 
         if dialog.run() == Gtk.ResponseType.OK:
@@ -304,6 +385,19 @@ class HighlightsTray:
     def on_service_action(self, action: str) -> None:
         systemctl(action)
         GLib.timeout_add(500, lambda: (self.refresh(), False)[1])
+
+    def on_about(self, *_args) -> None:
+        dialog = Gtk.AboutDialog()
+        dialog.set_program_name(_("Fortnite Highlights"))
+        dialog.set_version(VERSION)
+        dialog.set_comments(_("Automatic, event-triggered Fortnite highlight clips for Linux."))
+        dialog.set_website(PROJECT_URL)
+        dialog.set_website_label(_("View on GitHub"))
+        logo_path = ICONS_DIR / f"{ICON_CAPTURING}.svg"
+        if logo_path.exists():
+            dialog.set_logo(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(logo_path), 96, 96, True))
+        dialog.run()
+        dialog.destroy()
 
 
 def main() -> int:
