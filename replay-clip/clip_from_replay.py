@@ -22,7 +22,21 @@ class Event:
     start_s: float
 
 
-ELIMINATION_STREAK_LABELS = {1: "Elimination", 2: "Double Elimination", 3: "Triple Elimination"}
+EVENT_LABELS = {
+    "elimination": "Elimination",
+    "double_elimination": "Double Elimination",
+    "triple_elimination": "Triple Elimination",
+    "multi_elimination": "Multi Elimination",
+    "down": "Down",
+    "eliminated": "Eliminated",
+    "win": "Win",
+}
+
+STREAK_EVENT_IDS = {1: "elimination", 2: "double_elimination", 3: "triple_elimination"}
+
+
+def streak_event_id(kill_count: int) -> str:
+    return STREAK_EVENT_IDS.get(kill_count, "multi_elimination")
 
 
 @dataclass
@@ -33,11 +47,6 @@ class ClipWindow:
 
     @property
     def label(self) -> str:
-        elim_events = [e for e in self.events if e.id == "elimination"]
-        other_labels = [e.label for e in self.events if e.id != "elimination"]
-        if elim_events and not other_labels:
-            return ELIMINATION_STREAK_LABELS.get(len(elim_events), "Multi Elimination")
-
         labels = []
         for e in self.events:
             if e.label not in labels:
@@ -46,9 +55,6 @@ class ClipWindow:
 
     @property
     def primary_event_id(self) -> str:
-        elim_events = [e for e in self.events if e.id == "elimination"]
-        if elim_events and len(elim_events) == len(self.events):
-            return {1: "elim_single", 2: "elim_double", 3: "elim_triple"}.get(len(elim_events), "elim_multi")
         return self.events[0].id if self.events else "event"
 
 
@@ -195,7 +201,7 @@ def run(args: argparse.Namespace) -> int:
     if not capture_cfg.get("enabled", True):
         print("Capture is disabled in config.json (capture.enabled=false); skipping")
         return 0
-    event_toggles = capture_cfg.get("events", {"elimination": True, "down": False, "eliminated": False})
+    event_toggles = capture_cfg.get("events", {})
 
     clip_cfg = config.get("clip", {})
     pre_seconds = args.pre_seconds if args.pre_seconds is not None else clip_cfg.get("pre_seconds", 10.0)
@@ -215,25 +221,53 @@ def run(args: argparse.Namespace) -> int:
 
     events: list[Event] = []
     skipped_out_of_range = 0
+
+    def add_event(event_id: str, start_s: float) -> None:
+        nonlocal skipped_out_of_range
+        if start_s < 0 or start_s > duration:
+            skipped_out_of_range += 1
+            return
+        events.append(Event(id=event_id, label=EVENT_LABELS[event_id], start_s=start_s))
+
+    # Own kills (not knocks) are grouped into streaks by proximity first, so a
+    # burst of N kills within merge_gap_seconds is classified and toggled as a
+    # single Double/Triple/Multi Elimination rather than N separate Eliminations.
+    own_kill_times = sorted(
+        offset + elim["time_s"]
+        for elim in replay_result["eliminations"]
+        if (elim.get("eliminator") or "").lower() == player_guid and not elim.get("knocked", False)
+    )
+    streaks: list[list[float]] = []
+    for t in own_kill_times:
+        if streaks and t - streaks[-1][-1] <= merge_gap_seconds:
+            streaks[-1].append(t)
+        else:
+            streaks.append([t])
+    for streak in streaks:
+        event_id = streak_event_id(len(streak))
+        if event_toggles.get(event_id, event_id == "elimination"):
+            for t in streak:
+                add_event(event_id, t)
+
     for elim in replay_result["eliminations"]:
         eliminator = (elim.get("eliminator") or "").lower()
         eliminated = (elim.get("eliminated") or "").lower()
         knocked = elim.get("knocked", False)
 
-        if eliminator == player_guid and not knocked and event_toggles.get("elimination", True):
-            event = Event(id="elimination", label="Elimination", start_s=offset + elim["time_s"])
-        elif eliminator == player_guid and knocked and event_toggles.get("down", False):
-            event = Event(id="down", label="Down", start_s=offset + elim["time_s"])
+        if eliminator == player_guid and knocked and event_toggles.get("down", False):
+            add_event("down", offset + elim["time_s"])
         elif eliminated == player_guid and not knocked and event_toggles.get("eliminated", False):
-            event = Event(id="eliminated", label="Eliminated", start_s=offset + elim["time_s"])
-        else:
-            continue
+            add_event("eliminated", offset + elim["time_s"])
 
-        if event.start_s < 0 or event.start_s > duration:
-            skipped_out_of_range += 1
-            continue
-
-        events.append(event)
+    if event_toggles.get("win", False):
+        own_placement = next(
+            (p.get("placement") for p in replay_result.get("players", [])
+             if (p.get("epic_id") or "").lower() == player_guid),
+            None,
+        )
+        match_length_s = replay_result.get("match_length_s")
+        if own_placement == 1 and match_length_s is not None:
+            add_event("win", offset + match_length_s)
 
     print(f"Replay: {replay_result['replay_path']}")
     print(f"Match start: {match_start}  Video/replay offset: {offset:+.2f}s")

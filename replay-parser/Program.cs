@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using FortniteReplayReader;
 using Microsoft.Extensions.Logging.Abstractions;
+using MoreFortniteReplayDecompression.Export;
 using OozSharp;
 using Unreal.Core.Models.Enums;
 
@@ -118,11 +119,40 @@ internal static class Program
             .OrderBy(e => e.TimeS)
             .ToList();
 
+        var (players, matchLengthS) = ReadPlacements(replayPath);
+
         return new ReplayParseResult(
             ReplayPath: Path.GetFullPath(replayPath),
             MatchStart: ParseMatchStart(replayPath),
             EliminationCount: eliminations.Count,
-            Eliminations: eliminations);
+            Eliminations: eliminations,
+            Players: players,
+            MatchLengthS: matchLengthS);
+    }
+
+    /// <summary>
+    /// Separate read of the same replay via ReplayExporter, which (unlike the
+    /// EventsOnly ReplayReader pass above) exposes final match placement per
+    /// player and the match's total length. Kept as an independent, best-effort
+    /// pass -- a failure here (e.g. an edge-case replay format) must not take
+    /// down the already-working elimination parse above.
+    /// </summary>
+    private static (List<PlayerPlacement> Players, float? MatchLengthS) ReadPlacements(string replayPath)
+    {
+        try
+        {
+            var export = ReplayExporter.Read(replayPath, positionInterval: 5.0f, collectTimeline: false);
+            var players = export.Players
+                .Where(p => p.EpicId != null)
+                .Select(p => new PlayerPlacement(EpicId: p.EpicId!, Placement: p.Placement))
+                .ToList();
+            return (players, (float)export.Metadata.Length.TotalSeconds);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Warning: failed to read match placement: {ex.Message}");
+            return ([], null);
+        }
     }
 
     private static float ParseElapsedSeconds(string mmSs) =>
@@ -182,8 +212,14 @@ internal sealed record EliminationEvent(
     bool Knocked,
     [property: JsonPropertyName("is_self_elimination")] bool IsSelfElimination);
 
+internal sealed record PlayerPlacement(
+    [property: JsonPropertyName("epic_id")] string EpicId,
+    int? Placement);
+
 internal sealed record ReplayParseResult(
     [property: JsonPropertyName("replay_path")] string ReplayPath,
     [property: JsonPropertyName("match_start")] string? MatchStart,
     [property: JsonPropertyName("elimination_count")] int EliminationCount,
-    List<EliminationEvent> Eliminations);
+    List<EliminationEvent> Eliminations,
+    List<PlayerPlacement> Players,
+    [property: JsonPropertyName("match_length_s")] float? MatchLengthS);

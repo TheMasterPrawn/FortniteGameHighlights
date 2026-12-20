@@ -4,8 +4,12 @@
     "enabled": true,
     "events": {
       "elimination": true,
+      "double_elimination": true,
+      "triple_elimination": true,
+      "multi_elimination": true,
       "down": true,
-      "eliminated": true
+      "eliminated": true,
+      "win": true
     }
   },
   "clip": {

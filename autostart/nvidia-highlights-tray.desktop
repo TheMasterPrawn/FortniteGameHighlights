@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fortnite Highlights Tray
+Comment=Tray icon for quick control of the Fortnite highlights watcher
+Exec=python3 /home/rob/projects/nvidia-highlights/tray/highlights_tray.py
+Terminal=false
+Hidden=false
