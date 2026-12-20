@@ -1,3 +1,17 @@
 {
-  "player_guid": "1028e4ab404b4190bac2d333de93ef66"
+  "player_guid": "1028e4ab404b4190bac2d333de93ef66",
+  "capture": {
+    "enabled": true,
+    "events": {
+      "elimination": true,
+      "down": true,
+      "eliminated": true
+    }
+  },
+  "clip": {
+    "pre_seconds": 10,
+    "post_seconds": 7,
+    "merge_gap_seconds": 2,
+    "output_dir": "~/Videos/Fortnite"
+  }
 }

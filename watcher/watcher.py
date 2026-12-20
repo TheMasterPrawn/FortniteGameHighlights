@@ -34,7 +34,6 @@ DEMOS_DIR = Path(
     "drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Demos"
 )
 CLIP_SCRIPT = PROJECT_ROOT / "replay-clip" / "clip_from_replay.py"
-CLIPS_OUT_DIR = PROJECT_ROOT / "clips"
 STATE_PATH = Path.home() / ".local" / "share" / "nvidia-highlights" / "watcher-state.json"
 
 POLL_INTERVAL_S = 2.0
@@ -104,8 +103,7 @@ def process_match_end(state: dict) -> None:
         result = subprocess.run(
             [sys.executable, str(CLIP_SCRIPT),
              "--video", str(video),
-             "--replay", str(replay),
-             "--out", str(CLIPS_OUT_DIR)],
+             "--replay", str(replay)],
             capture_output=True, text=True,
         )
         if result.returncode == 0:

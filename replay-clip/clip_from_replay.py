@@ -22,6 +22,9 @@ class Event:
     start_s: float
 
 
+ELIMINATION_STREAK_LABELS = {1: "Elimination", 2: "Double Elimination", 3: "Triple Elimination"}
+
+
 @dataclass
 class ClipWindow:
     start_s: float
@@ -30,6 +33,11 @@ class ClipWindow:
 
     @property
     def label(self) -> str:
+        elim_events = [e for e in self.events if e.id == "elimination"]
+        other_labels = [e.label for e in self.events if e.id != "elimination"]
+        if elim_events and not other_labels:
+            return ELIMINATION_STREAK_LABELS.get(len(elim_events), "Multi Elimination")
+
         labels = []
         for e in self.events:
             if e.label not in labels:
@@ -38,6 +46,9 @@ class ClipWindow:
 
     @property
     def primary_event_id(self) -> str:
+        elim_events = [e for e in self.events if e.id == "elimination"]
+        if elim_events and len(elim_events) == len(self.events):
+            return {1: "elim_single", 2: "elim_double", 3: "elim_triple"}.get(len(elim_events), "elim_multi")
         return self.events[0].id if self.events else "event"
 
 
@@ -111,10 +122,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--video", required=True, help="Path to the recorded video file")
     p.add_argument("--replay", help="Path to a specific .replay file (default: newest in the Fortnite Demos folder)")
     p.add_argument("--player-guid", help="Epic account GUID to filter eliminations by (default: config.json)")
-    p.add_argument("--pre-seconds", type=float, default=10.0, help="Seconds of clip before the elimination (default 10)")
-    p.add_argument("--post-seconds", type=float, default=7.0, help="Seconds of clip after the elimination (default 7)")
-    p.add_argument("--merge-gap-seconds", type=float, default=2.0, help="Merge clip windows within this many seconds of each other")
-    p.add_argument("--out", default="clips", help="Output directory for extracted clips")
+    p.add_argument("--pre-seconds", type=float, help="Seconds of clip before the event (default: config.json clip.pre_seconds, else 10)")
+    p.add_argument("--post-seconds", type=float, help="Seconds of clip after the event (default: config.json clip.post_seconds, else 7)")
+    p.add_argument("--merge-gap-seconds", type=float, help="Merge clip windows within this many seconds of each other (default: config.json clip.merge_gap_seconds, else 2)")
+    p.add_argument("--out", help="Output directory for extracted clips (default: config.json clip.output_dir, else ./clips)")
     p.add_argument("--manifest", help="Optional path to write a JSON manifest of clips/events")
     p.add_argument("--dry-run", action="store_true", help="Compute clip windows only; skip ffmpeg extraction")
     p.add_argument("--dotnet", default=str(DEFAULT_DOTNET), help="Path to the dotnet executable")
@@ -123,18 +134,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return p
 
 
-def load_player_guid(args: argparse.Namespace) -> str:
+def load_config(config_path: str) -> dict:
+    path = Path(config_path)
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def load_player_guid(args: argparse.Namespace, config: dict) -> str:
     if args.player_guid:
         return args.player_guid.lower()
 
-    config_path = Path(args.config)
-    if not config_path.exists():
-        raise SystemExit(f"No --player-guid given and config not found: {config_path}")
-
-    config = json.loads(config_path.read_text())
     guid = config.get("player_guid")
     if not guid:
-        raise SystemExit(f"config.json at {config_path} has no 'player_guid' key")
+        raise SystemExit(f"No --player-guid given and config.json at {args.config} has no 'player_guid' key")
     return guid.lower()
 
 
@@ -177,7 +188,21 @@ def match_start_epoch(match_start: str) -> float:
 
 
 def run(args: argparse.Namespace) -> int:
-    player_guid = load_player_guid(args)
+    config = load_config(args.config)
+    player_guid = load_player_guid(args, config)
+
+    capture_cfg = config.get("capture", {})
+    if not capture_cfg.get("enabled", True):
+        print("Capture is disabled in config.json (capture.enabled=false); skipping")
+        return 0
+    event_toggles = capture_cfg.get("events", {"elimination": True, "down": False, "eliminated": False})
+
+    clip_cfg = config.get("clip", {})
+    pre_seconds = args.pre_seconds if args.pre_seconds is not None else clip_cfg.get("pre_seconds", 10.0)
+    post_seconds = args.post_seconds if args.post_seconds is not None else clip_cfg.get("post_seconds", 7.0)
+    merge_gap_seconds = args.merge_gap_seconds if args.merge_gap_seconds is not None else clip_cfg.get("merge_gap_seconds", 2.0)
+    out_dir = args.out if args.out is not None else str(Path(clip_cfg.get("output_dir", "clips")).expanduser())
+
     replay_result = run_replay_parser(args)
 
     duration = ffprobe_duration_s(args.video)
@@ -192,22 +217,30 @@ def run(args: argparse.Namespace) -> int:
     skipped_out_of_range = 0
     for elim in replay_result["eliminations"]:
         eliminator = (elim.get("eliminator") or "").lower()
-        if eliminator != player_guid:
+        eliminated = (elim.get("eliminated") or "").lower()
+        knocked = elim.get("knocked", False)
+
+        if eliminator == player_guid and not knocked and event_toggles.get("elimination", True):
+            event = Event(id="elimination", label="Elimination", start_s=offset + elim["time_s"])
+        elif eliminator == player_guid and knocked and event_toggles.get("down", False):
+            event = Event(id="down", label="Down", start_s=offset + elim["time_s"])
+        elif eliminated == player_guid and not knocked and event_toggles.get("eliminated", False):
+            event = Event(id="eliminated", label="Eliminated", start_s=offset + elim["time_s"])
+        else:
             continue
 
-        start_s = offset + elim["time_s"]
-        if start_s < 0 or start_s > duration:
+        if event.start_s < 0 or event.start_s > duration:
             skipped_out_of_range += 1
             continue
 
-        events.append(Event(id="elim_single", label="Elimination", start_s=start_s))
+        events.append(event)
 
     print(f"Replay: {replay_result['replay_path']}")
     print(f"Match start: {match_start}  Video/replay offset: {offset:+.2f}s")
-    print(f"{len(events)} of your eliminations in range"
+    print(f"{len(events)} of your events in range"
           + (f" ({skipped_out_of_range} outside this recording)" if skipped_out_of_range else ""))
 
-    windows = build_clip_windows(events, args.pre_seconds, args.post_seconds, args.merge_gap_seconds, duration)
+    windows = build_clip_windows(events, pre_seconds, post_seconds, merge_gap_seconds, duration)
 
     print(f"{len(windows)} clip window(s):")
     for w in windows:
@@ -216,9 +249,9 @@ def run(args: argparse.Namespace) -> int:
     manifest_entries = []
     for w in windows:
         if args.dry_run:
-            clip_path = str(Path(args.out) / output_filename(args.video, w))
+            clip_path = str(Path(out_dir) / output_filename(args.video, w))
         else:
-            clip_path = extract_clip(args.video, w, args.out)
+            clip_path = extract_clip(args.video, w, out_dir)
             print(f"  wrote {clip_path}")
 
         manifest_entries.append({

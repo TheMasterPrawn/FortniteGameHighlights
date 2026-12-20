@@ -34,11 +34,26 @@ signal/CLI interface.
   automatically per match. Tracks last-processed replay in
   `~/.local/share/nvidia-highlights/watcher-state.json` so restarts don't
   re-cut old matches.
-- `config.json` — `player_guid`, the Epic account GUID to filter eliminations
-  by (visible in Fortnite's own launch args / `FortniteGame.log` auth lines).
-- `clips/` — output directory for auto-cut clips (gitignored).
+- `config.json` — settings, including where clips get written (see
+  "Configuring" below).
 - `systemd/`, `autostart/` — systemd user service + desktop-autostart entry
   for running the watcher automatically at login (see "Running it" below).
+
+## Why .NET for the replay parser
+
+Everything else here is plain Python, so `replay-parser/` being .NET is a
+deliberate outlier, not a language preference. Fortnite's `.replay` file is
+a binary-serialized Unreal Engine replay format, undocumented and
+Oodle-compressed. The only maintained, working parser for it is
+[`MoreFortniteReplayDecompression`](https://www.nuget.org/packages/MoreFortniteReplayDecompression)
+(plus its `OozSharp` companion for the compression), both .NET-only NuGet
+packages — there's no equivalent Python/stdlib library, and reverse-engineering
+Epic's binary replay/netfield protocol from scratch would dwarf the rest of
+this project. So `replay-parser/` is a thin CLI wrapper around that library,
+whose only job is to turn a `.replay` file into JSON (eliminations with
+timestamps and participant GUIDs). The Python side (`watcher.py`,
+`clip_from_replay.py`) talks to it over a subprocess + JSON boundary, so the
+.NET dependency stays contained to that one piece.
 
 ## Running it
 
@@ -55,10 +70,10 @@ It logs to stdout; run it under a terminal, `nohup`, or `screen`/`tmux`.
 
 ### As a systemd user service (autostart at login)
 
-Follows `gsrsetup`'s pattern: a systemd unit for the long-running process,
-paired with a Cinnamon `.desktop` autostart entry, since a bare
-`systemctl --user enable` doesn't reliably autostart at login on this
-machine — the desktop entry is what actually triggers the start.
+A systemd unit for the long-running process, paired with a Cinnamon
+`.desktop` autostart entry, since a bare `systemctl --user enable` doesn't
+reliably autostart at login on this machine — the desktop entry is what
+actually triggers the start.
 
 ```
 mkdir -p ~/.config/systemd/user ~/.config/autostart
@@ -78,10 +93,53 @@ journalctl --user -u nvidia-highlights-watcher.service -f
 Each tool can also be run standalone for manual/offline use — see
 `replay-parser --help` and `clip_from_replay.py --help`.
 
-## Related projects
+## Configuring
 
-- `clipmaker` — OCR-based post-hoc clip extraction (predates this project's
-  replay-file approach; still useful as an independent calibration/fallback
-  path).
-- `gsrsetup` — GSR audio-loopback setup and the systemd/autostart pattern
-  referenced above.
+Settings live in `config.json` — no GUI, just edit the file directly. Changes
+take effect on the next match (the watcher re-reads it each time, no restart
+needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
+
+```json
+{
+  "player_guid": "...",
+  "capture": {
+    "enabled": true,
+    "events": {
+      "elimination": true,
+      "down": false,
+      "eliminated": false
+    }
+  },
+  "clip": {
+    "pre_seconds": 10,
+    "post_seconds": 7,
+    "merge_gap_seconds": 2,
+    "output_dir": "~/Videos/Fortnite"
+  }
+}
+```
+
+- `player_guid` — your Epic account GUID, used to tell your own eliminations
+  apart from the rest of the lobby (visible in Fortnite's own launch args /
+  `FortniteGame.log` auth lines).
+- `capture.enabled` — master on/off switch (NVIDIA's "Capture highlights"
+  toggle). Set `false` to stop cutting clips without stopping the service.
+- `capture.events` — which event types to capture:
+  - `elimination` — you got a kill. Multi-kills within `merge_gap_seconds`
+    of each other are automatically merged into one clip and labeled
+    "Double/Triple/Multi Elimination", matching NVIDIA's separate toggles
+    for those without needing separate settings.
+  - `down` — you knocked an opponent without finishing them.
+  - `eliminated` — you died.
+  - There's no `win` (Victory Royale) event yet — match placement isn't
+    wired up from the replay data.
+- `clip.pre_seconds` / `clip.post_seconds` — how much video to keep before
+  and after each event (NVIDIA's "Configure video capture" length setting).
+  Overridable per-run with `clip_from_replay.py --pre-seconds/--post-seconds`.
+- `clip.merge_gap_seconds` — how close together two events need to be to
+  land in the same clip instead of two separate ones.
+- `clip.output_dir` — where clips get written (`~` expands to your home
+  directory).
+
+Output format isn't configurable — clips are always stream-copied to `.mp4`
+via `ffmpeg -c copy` (fast, no re-encode) to match the source recording.
