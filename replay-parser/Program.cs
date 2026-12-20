@@ -11,8 +11,9 @@ namespace ReplayParser;
 
 internal static class Program
 {
-    private const string DefaultDemosDir =
-        "/home/rob/.local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Demos";
+    private static readonly string DefaultDemosDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Demos");
 
     private static readonly Regex MatchStartPattern = new(
         @"(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2})",

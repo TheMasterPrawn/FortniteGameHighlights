@@ -25,16 +25,16 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-LOG_PATH = Path(
-    "/home/rob/.local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/"
-    "drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Logs/FortniteGame.log"
+EPIC_SAVED_DIR = (
+    Path.home() / ".local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx"
+    "/drive_c/users/steamuser/AppData/Local/FortniteGame/Saved"
 )
-DEMOS_DIR = Path(
-    "/home/rob/.local/share/com.epicgames.eglv2/compat/compatdata/Fortnite/pfx/"
-    "drive_c/users/steamuser/AppData/Local/FortniteGame/Saved/Demos"
-)
+LOG_PATH = EPIC_SAVED_DIR / "Logs" / "FortniteGame.log"
+DEMOS_DIR = EPIC_SAVED_DIR / "Demos"
 CLIP_SCRIPT = PROJECT_ROOT / "replay-clip" / "clip_from_replay.py"
+CONFIG_PATH = PROJECT_ROOT / "config.json"
 STATE_PATH = Path.home() / ".local" / "share" / "nvidia-highlights" / "watcher-state.json"
+DEFAULT_CLIPS_DIR = Path.home() / "Videos" / "Fortnite"
 
 POLL_INTERVAL_S = 2.0
 FINALIZE_RETRY_S = 1.0
@@ -150,7 +150,31 @@ def tail_log_for_stop_demo(state: dict) -> None:
         time.sleep(POLL_INTERVAL_S)
 
 
+def ensure_clips_dir() -> None:
+    """Falls back to ~/Videos/Fortnite (creating it if needed) if the
+    configured clip.output_dir doesn't exist -- e.g. an external drive that's
+    unplugged this session -- rather than silently failing every clip cut
+    for the rest of the run. Persists the fallback to config.json so the
+    tray icon's display stays in sync with what's actually being used.
+    """
+    if not CONFIG_PATH.exists():
+        return
+    config = json.loads(CONFIG_PATH.read_text())
+    clip_cfg = config.setdefault("clip", {})
+    configured_dir = Path(clip_cfg.get("output_dir", "clips")).expanduser()
+
+    if configured_dir.is_dir():
+        return
+
+    log(f"configured clips folder {configured_dir} not found; "
+        f"falling back to {DEFAULT_CLIPS_DIR}")
+    DEFAULT_CLIPS_DIR.mkdir(parents=True, exist_ok=True)
+    clip_cfg["output_dir"] = str(DEFAULT_CLIPS_DIR)
+    CONFIG_PATH.write_text(json.dumps(config, indent=2) + "\n")
+
+
 def main() -> int:
+    ensure_clips_dir()
     state = load_state()
     try:
         tail_log_for_stop_demo(state)

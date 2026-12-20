@@ -4,8 +4,8 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /home/rob/projects/nvidia-highlights/watcher/watcher.py
-WorkingDirectory=/home/rob/projects/nvidia-highlights
+ExecStart=@PYTHON3@ @REPO_DIR@/watcher/watcher.py
+WorkingDirectory=@REPO_DIR@
 Restart=on-failure
 RestartSec=5
 

@@ -148,6 +148,10 @@ class HighlightsTray:
         clips_item.connect("activate", self.on_open_clips)
         self.menu.append(clips_item)
 
+        change_clips_item = Gtk.MenuItem(label="Change clips folder...")
+        change_clips_item.connect("activate", self.on_change_clips_folder)
+        self.menu.append(change_clips_item)
+
         self.menu.append(Gtk.SeparatorMenuItem())
 
         self.start_item = Gtk.MenuItem(label="Start watcher")
@@ -243,6 +247,23 @@ class HighlightsTray:
 
     def on_open_clips(self, *_args) -> None:
         open_clips_folder(load_config())
+
+    def on_change_clips_folder(self, *_args) -> None:
+        config = load_config()
+        current_dir = Path(config.get("clip", {}).get("output_dir", "clips")).expanduser()
+
+        dialog = Gtk.FileChooserDialog(
+            title="Choose clips folder",
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        dialog.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Select", Gtk.ResponseType.OK)
+        dialog.set_current_folder(str(current_dir if current_dir.exists() else Path.home()))
+
+        if dialog.run() == Gtk.ResponseType.OK:
+            new_dir = dialog.get_filename()
+            config.setdefault("clip", {})["output_dir"] = new_dir
+            save_config(config)
+        dialog.destroy()
 
     def on_service_action(self, action: str) -> None:
         systemctl(action)

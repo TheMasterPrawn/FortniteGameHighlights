@@ -1,4 +1,4 @@
-# nvidia-highlights
+# FortniteGameHighlights
 
 A Linux equivalent of NVIDIA Highlights for Fortnite: automatic, event-triggered
 elimination clips, built as an external watcher outside the EAC-protected game
@@ -13,31 +13,59 @@ both NVIDIA and AMD. Background and design history: [spec.md](spec.md).
    (match end) and, on each one:
    - finds the freshly-finalized `.replay` file in Fortnite's `Saved/Demos/`
    - runs it through **`replay-parser`** (C#/.NET), which parses the replay's
-     elimination events (eliminator/eliminated GUIDs, weapon, timestamp)
+     elimination events (eliminator/eliminated GUIDs, weapon, timestamp) and
+     final match placement per player
    - hands off to **`replay-clip/clip_from_replay.py`**, which filters to the
-     configured player's own eliminations, correlates the match's wall-clock
-     start time against the still-growing continuous recording, and cuts a
-     clip around each elimination (or a merged clip for rapid-fire kills)
-     with `ffmpeg -c copy`
+     configured player's own events, correlates the match's wall-clock start
+     time against the still-growing continuous recording, and cuts a clip
+     around each one (merging rapid-fire kills into a single clip) with
+     `ffmpeg -c copy`
 
 No OCR, no touching the Fortnite/EAC process, no injected DLLs — detection is
 log-line + replay-file based, and GSR is driven only via its documented
 signal/CLI interface.
 
+## Setup
+
+```
+git clone <this repo>
+cd FortniteGameHighlights
+./setup.sh
+```
+
+`setup.sh` checks prerequisites (`python3`, `ffmpeg`/`ffprobe`, the .NET SDK,
+GPU Screen Recorder, and the tray icon's GTK dependencies), builds
+`replay-parser`, creates `config.json` on first run (it'll ask for your Epic
+account GUID), and installs + starts the watcher as a systemd user service,
+plus autostart entries for the watcher and tray icon. It's safe to re-run —
+it won't touch an existing `config.json`.
+
+Prerequisites it won't install for you:
+- **.NET 10 SDK** — https://dotnet.microsoft.com/download
+- **GPU Screen Recorder** — `flatpak install flathub com.dec05eba.gpu_screen_recorder`
+- **Tray icon GTK deps** (optional — the watcher works without these, just no
+  tray icon) — on Debian/Ubuntu/Mint: `sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1`
+
+Before playing: enable **Match Replay** in Fortnite's settings, and start GSR
+in full continuous-recording mode (not its replay-buffer mode).
+
 ## Components
 
 - `replay-parser/` — .NET 10 CLI, parses a `.replay` file to JSON
-  (eliminations with `time_s`, GUIDs, weapon, etc). See its `--help`.
+  (eliminations with `time_s`, GUIDs, weapon, etc, plus per-player match
+  placement). See its `--help`.
 - `replay-clip/clip_from_replay.py` — cuts clips from a recording around one
-  player's eliminations, given a replay's parsed output.
+  player's events, given a replay's parsed output.
 - `watcher/watcher.py` — long-running daemon tying the above two together
   automatically per match. Tracks last-processed replay in
   `~/.local/share/nvidia-highlights/watcher-state.json` so restarts don't
   re-cut old matches.
+- `tray/highlights_tray.py` — system tray icon for quick control (see "Tray
+  icon" below).
 - `config.json` — settings, including where clips get written (see
   "Configuring" below).
-- `systemd/`, `autostart/` — systemd user service + desktop-autostart entry
-  for running the watcher automatically at login (see "Running it" below).
+- `systemd/`, `autostart/` — templates `setup.sh` installs for running the
+  watcher (and tray icon) automatically at login.
 
 ## Why .NET for the replay parser
 
@@ -50,15 +78,42 @@ Oodle-compressed. The only maintained, working parser for it is
 packages — there's no equivalent Python/stdlib library, and reverse-engineering
 Epic's binary replay/netfield protocol from scratch would dwarf the rest of
 this project. So `replay-parser/` is a thin CLI wrapper around that library,
-whose only job is to turn a `.replay` file into JSON (eliminations with
-timestamps and participant GUIDs). The Python side (`watcher.py`,
-`clip_from_replay.py`) talks to it over a subprocess + JSON boundary, so the
-.NET dependency stays contained to that one piece.
+whose only job is to turn a `.replay` file into JSON (eliminations and match
+placement). The Python side (`watcher.py`, `clip_from_replay.py`) talks to it
+over a subprocess + JSON boundary, so the .NET dependency stays contained to
+that one piece.
 
-## Running it
+## Tray icon
 
-Start GSR in full continuous-recording mode, then run the watcher either
-ad hoc or as a systemd user service (recommended).
+`tray/highlights_tray.py` is a system tray/AppIndicator icon, similar in
+spirit to GPU Screen Recorder's own tray icon — a quick-access front end for
+the same settings in `config.json`, not a separate config store. Hand-editing
+`config.json` and using the tray stay in sync either way.
+
+The icon itself is a unicorn silhouette whose color reflects status at a
+glance:
+- **Green** — watcher running, capture enabled
+- **Gray** — watcher running, capture disabled (`capture.enabled: false`)
+- **Red** — watcher service isn't running
+
+Its menu has:
+- **Capture enabled** — the master on/off switch
+- **Event settings...** — opens a small window with checkboxes for all 7
+  event types (see "Configuring"). This is a real window rather than more
+  menu checkboxes because an AppIndicator menu closes after any single item
+  is clicked, so a menu full of checkboxes could only ever have one changed
+  per click before needing to reopen it — a window has no such limit.
+- **Open clips folder** — opens `clip.output_dir` in your file manager
+- **Start / Stop / Restart watcher** — controls the systemd service directly
+- **Quit tray icon** — exits the tray process only, not the watcher service
+
+If run via `setup.sh`, it autostarts at login (a Cinnamon/XApp-style `.desktop`
+autostart entry, same mechanism as the watcher — see below). You can also run
+it ad hoc: `python3 tray/highlights_tray.py &`.
+
+## Running it manually
+
+`setup.sh` handles this, but if you'd rather do it by hand:
 
 ### Ad hoc
 
@@ -70,14 +125,16 @@ It logs to stdout; run it under a terminal, `nohup`, or `screen`/`tmux`.
 
 ### As a systemd user service (autostart at login)
 
-A systemd unit for the long-running process, paired with a Cinnamon
-`.desktop` autostart entry, since a bare `systemctl --user enable` doesn't
-reliably autostart at login on this machine — the desktop entry is what
-actually triggers the start.
+A systemd unit for the long-running process, paired with a desktop
+autostart entry, since a bare `systemctl --user enable` doesn't reliably
+autostart at login on every setup — the desktop entry is what actually
+triggers the start on affected machines (Cinnamon in particular).
 
 ```
+REPO_DIR="$(pwd)"
 mkdir -p ~/.config/systemd/user ~/.config/autostart
-cp systemd/nvidia-highlights-watcher.service ~/.config/systemd/user/
+sed -e "s#@REPO_DIR@#$REPO_DIR#g" -e "s#@PYTHON3@#$(command -v python3)#g" \
+    systemd/nvidia-highlights-watcher.service > ~/.config/systemd/user/nvidia-highlights-watcher.service
 cp autostart/nvidia-highlights-watcher.desktop ~/.config/autostart/
 systemctl --user daemon-reload
 systemctl --user enable --now nvidia-highlights-watcher.service
@@ -95,8 +152,9 @@ Each tool can also be run standalone for manual/offline use — see
 
 ## Configuring
 
-Settings live in `config.json` — no GUI, just edit the file directly. Changes
-take effect on the next match (the watcher re-reads it each time, no restart
+Settings live in `config.json` — edit the file directly, or use the tray
+icon's "Event settings..." window for the event toggles. Changes take effect
+on the next match (the watcher re-reads the file each time, no restart
 needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
 
 ```json
@@ -106,8 +164,12 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
     "enabled": true,
     "events": {
       "elimination": true,
+      "double_elimination": true,
+      "triple_elimination": true,
+      "multi_elimination": true,
       "down": false,
-      "eliminated": false
+      "eliminated": false,
+      "win": true
     }
   },
   "clip": {
@@ -119,27 +181,40 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
 }
 ```
 
-- `player_guid` — your Epic account GUID, used to tell your own eliminations
-  apart from the rest of the lobby (visible in Fortnite's own launch args /
-  `FortniteGame.log` auth lines).
+- `player_guid` — your Epic account GUID, used to tell your own events apart
+  from the rest of the lobby (visible in Fortnite's own launch args /
+  `FortniteGame.log` auth lines; `setup.sh` prompts for this on first run).
 - `capture.enabled` — master on/off switch (NVIDIA's "Capture highlights"
   toggle). Set `false` to stop cutting clips without stopping the service.
-- `capture.events` — which event types to capture:
-  - `elimination` — you got a kill. Multi-kills within `merge_gap_seconds`
-    of each other are automatically merged into one clip and labeled
-    "Double/Triple/Multi Elimination", matching NVIDIA's separate toggles
-    for those without needing separate settings.
+- `capture.events` — which event types to capture, each independently
+  toggleable (matching NVIDIA's separate checkboxes exactly — enabling
+  `elimination` does **not** implicitly enable `double_elimination`, etc.):
+  - `elimination` / `double_elimination` / `triple_elimination` /
+    `multi_elimination` — your own kills, classified by how many landed
+    within `merge_gap_seconds` of each other (1, 2, 3, or 4+). A streak only
+    produces a clip if its specific size's toggle is on — e.g. with
+    `elimination: true` and `double_elimination: false`, two kills seconds
+    apart produce no clip at all (not two single-elimination clips).
   - `down` — you knocked an opponent without finishing them.
   - `eliminated` — you died.
-  - There's no `win` (Victory Royale) event yet — match placement isn't
-    wired up from the replay data.
+  - `win` — you placed #1 (Victory Royale), read from the replay's match
+    placement data. The clip is anchored to the match's end time, so
+    `pre_seconds` controls how much lead-up you get.
 - `clip.pre_seconds` / `clip.post_seconds` — how much video to keep before
   and after each event (NVIDIA's "Configure video capture" length setting).
   Overridable per-run with `clip_from_replay.py --pre-seconds/--post-seconds`.
 - `clip.merge_gap_seconds` — how close together two events need to be to
-  land in the same clip instead of two separate ones.
+  land in the same clip instead of two separate ones. Note this applies
+  fairly generously: two events can be up to
+  `pre_seconds + post_seconds + merge_gap_seconds` apart in-game and still
+  share one (correspondingly longer) clip, so a drawn-out fight with several
+  of your kills can produce one clip well over a minute long rather than
+  several short ones.
 - `clip.output_dir` — where clips get written (`~` expands to your home
-  directory).
+  directory). If this folder doesn't exist when the watcher starts (e.g. it
+  pointed at an external drive that's unplugged), it falls back to
+  `~/Videos/Fortnite`, creates it, and persists the fallback back into
+  `config.json`.
 
 Output format isn't configurable — clips are always stream-copied to `.mp4`
 via `ffmpeg -c copy` (fast, no re-encode) to match the source recording.

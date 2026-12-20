@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Sets up this checkout for a new user: checks prerequisites, builds
+# replay-parser, creates config.json if missing, and installs the watcher
+# systemd service + autostart entries (watcher + tray) pointed at this
+# checkout's actual path, since the committed templates don't hardcode a
+# specific user's home directory.
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON3="$(command -v python3 || true)"
+
+ok()   { echo "  [ok] $1"; }
+warn() { echo "  [!!] $1"; }
+die()  { echo "Error: $1" >&2; exit 1; }
+
+echo "Checking prerequisites..."
+
+[ -n "$PYTHON3" ] || die "python3 not found on PATH"
+ok "python3: $PYTHON3"
+
+command -v ffmpeg >/dev/null 2>&1 || die "ffmpeg not found on PATH (needed to cut clips)"
+command -v ffprobe >/dev/null 2>&1 || die "ffprobe not found on PATH (needed to cut clips)"
+ok "ffmpeg / ffprobe found"
+
+DOTNET="$(command -v dotnet || true)"
+if [ -z "$DOTNET" ] && [ -x "$HOME/.dotnet/dotnet" ]; then
+    DOTNET="$HOME/.dotnet/dotnet"
+fi
+[ -n "$DOTNET" ] || die ".NET SDK not found. Install the .NET 10 SDK (https://dotnet.microsoft.com/download) -- replay-parser needs it to build."
+ok ".NET SDK: $DOTNET ($("$DOTNET" --version))"
+
+if flatpak list 2>/dev/null | grep -q com.dec05eba.gpu_screen_recorder; then
+    ok "GPU Screen Recorder (flatpak) found"
+else
+    warn "GPU Screen Recorder flatpak not found -- install it before recording:"
+    warn "  flatpak install flathub com.dec05eba.gpu_screen_recorder"
+fi
+
+if "$PYTHON3" -c "
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('AyatanaAppIndicator3', '0.1')
+from gi.repository import Gtk, AyatanaAppIndicator3
+" >/dev/null 2>&1; then
+    ok "Tray icon dependencies (PyGObject/Gtk3/AyatanaAppIndicator3) found"
+    TRAY_AVAILABLE=1
+else
+    warn "Tray icon dependencies missing -- the watcher still works, but the"
+    warn "tray icon (tray/highlights_tray.py) won't run. On Debian/Ubuntu/Mint:"
+    warn "  sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1"
+    TRAY_AVAILABLE=0
+fi
+
+echo
+echo "Building replay-parser..."
+( cd "$REPO_DIR/replay-parser" && "$DOTNET" publish -c Release -o bin/publish >/dev/null )
+ok "replay-parser built -> replay-parser/bin/publish/"
+
+echo
+CONFIG_PATH="$REPO_DIR/config.json"
+if [ -f "$CONFIG_PATH" ]; then
+    echo "config.json already exists, leaving it alone."
+else
+    echo "Setting up config.json..."
+    echo "Your Epic account GUID identifies your own eliminations in a replay."
+    echo "Find it in FortniteGame.log: look for a line like"
+    echo '  LogEOSAuth: EOS_Auth_Login succeeded ... AccountId=<32 hex chars>'
+    read -rp "Enter your Epic account GUID: " PLAYER_GUID
+    [ -n "$PLAYER_GUID" ] || die "No GUID entered -- re-run setup.sh once you have it, or create config.json by hand."
+
+    cat > "$CONFIG_PATH" <<EOF
+{
+  "player_guid": "$(echo "$PLAYER_GUID" | tr '[:upper:]' '[:lower:]')",
+  "capture": {
+    "enabled": true,
+    "events": {
+      "elimination": true,
+      "double_elimination": true,
+      "triple_elimination": true,
+      "multi_elimination": true,
+      "down": false,
+      "eliminated": false,
+      "win": true
+    }
+  },
+  "clip": {
+    "pre_seconds": 10,
+    "post_seconds": 7,
+    "merge_gap_seconds": 2,
+    "output_dir": "~/Videos/Fortnite"
+  }
+}
+EOF
+    ok "Wrote config.json"
+fi
+
+echo
+echo "Installing systemd service + autostart entries..."
+mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/autostart"
+
+sed -e "s#@REPO_DIR@#$REPO_DIR#g" -e "s#@PYTHON3@#$PYTHON3#g" \
+    "$REPO_DIR/systemd/nvidia-highlights-watcher.service" \
+    > "$HOME/.config/systemd/user/nvidia-highlights-watcher.service"
+cp "$REPO_DIR/autostart/nvidia-highlights-watcher.desktop" "$HOME/.config/autostart/"
+ok "Installed watcher service + autostart entry"
+
+if [ "$TRAY_AVAILABLE" = "1" ]; then
+    sed -e "s#@REPO_DIR@#$REPO_DIR#g" -e "s#@PYTHON3@#$PYTHON3#g" \
+        "$REPO_DIR/autostart/nvidia-highlights-tray.desktop" \
+        > "$HOME/.config/autostart/nvidia-highlights-tray.desktop"
+    ok "Installed tray autostart entry"
+fi
+
+systemctl --user daemon-reload
+systemctl --user enable --now nvidia-highlights-watcher.service
+ok "watcher service enabled and started"
+
+echo
+echo "Setup complete. Before you play:"
+echo "  1. In Fortnite's settings, enable Match Replay."
+echo "  2. Start GPU Screen Recorder in full continuous-recording mode (not"
+echo "     its replay-buffer mode) -- the watcher needs the whole session"
+echo "     recorded, not just a rolling buffer."
+if [ "$TRAY_AVAILABLE" = "1" ]; then
+    echo "  3. Log out/in once to get the tray icon autostarted, or run it now:"
+    echo "       python3 $REPO_DIR/tray/highlights_tray.py &"
+fi
+echo
+echo "Check watcher status any time with:"
+echo "  systemctl --user status nvidia-highlights-watcher.service"
+echo "  journalctl --user -u nvidia-highlights-watcher.service -f"
