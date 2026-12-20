@@ -3,6 +3,44 @@
 All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.0.1] - 2026-12-20
+
+### Fixed
+
+- `config.json` was being tracked in git, which meant an upgrade
+  (`install.sh`'s `git pull`) could conflict with or overwrite a user's own
+  settings -- player GUID, language, capture toggles, clip timing -- and
+  exposed those settings (including the player's Epic account GUID) in the
+  repo's public history. It's now gitignored and will never be touched by
+  `setup.sh`/`install.sh` on upgrade; `config.example.json` (tracked, with
+  placeholder values) documents the schema instead.
+
+### Added
+
+- A German translation (`tray/locale/de_DE.json`), complete across all UI
+  strings.
+
+### Changed
+
+- The list of languages offered in the tray's Language menu moved out of
+  `highlights_tray.py` and into `tray/locale/languages.json` -- adding a
+  language no longer requires editing any Python file, just JSON.
+- Dropped remaining technical tooling references (gettext/`.po`/`.mo`/`.pot`)
+  from the docs and code comments now that localization is pure JSON
+  end-to-end, to keep it approachable for contributors without i18n
+  tooling experience.
+
+### Known issues
+
+- Whether Fortnite's own display language affects anything the pipeline
+  depends on (the `.replay` file's binary data, or the `LogDemo: StopDemo` /
+  `LogEOSAuth` log lines the watcher matches against) is believed not to be
+  a problem -- those are Unreal Engine internals, not player-facing
+  localized text -- but hasn't been empirically confirmed against a
+  non-English Fortnite client. Parked pending a native speaker of a
+  non-English Fortnite locale to verify. Unrelated to the tray's own
+  language setting, which only affects this tool's UI text.
+
 ## [1.0.0] - 2026-12-20
 
 First complete, cross-machine-verified release.
@@ -30,10 +68,10 @@ First complete, cross-machine-verified release.
   event toggles plus clip-timing spin boxes (with explanatory tooltips), a
   clips-folder shortcut and picker, service start/stop/restart, a language
   selector, and an About dialog with the version and project link.
-- Localization: the tray UI is translatable via plain JSON files (no
-  gettext/`.po`/compiler tooling, so it's approachable without i18n
-  experience), defaulting to British English (`en_GB`, the source text) with
-  an auto-generated `en_PS` pseudolocale for UI-layout QA.
+- Localization: the tray UI is translatable, kept deliberately simple as
+  flat JSON files, defaulting to British English (`en_GB`, the source text)
+  with an auto-generated `en_PS` pseudolocale for UI-layout QA. The list of
+  offered languages lives in `tray/locale/languages.json`.
   `tray/locale/build_locales.py` regenerates
   both from the source whenever translatable strings change.
 - `setup.sh`: checks and (with confirmation) installs prerequisites

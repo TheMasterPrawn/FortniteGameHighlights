@@ -47,8 +47,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/TheMasterPrawn/FortniteGameH
 Piping a script straight from the internet into a shell means you're trusting
 it sight-unseen — reasonable for a quick setup, but there's no downside to
 reading `install.sh` and `setup.sh` first if you'd rather not. Re-running
-either way is safe: `install.sh` updates an existing checkout instead of
-re-cloning, and `setup.sh` won't touch an existing `config.json`.
+either way is safe, including to upgrade to a newer version: `install.sh`
+updates an existing checkout (`git pull`) instead of re-cloning, and
+`setup.sh` won't touch an existing `config.json`. Your settings — player
+GUID, language, capture toggles, clip timing, everything — live in
+`config.json`, which is gitignored specifically so an upgrade can never
+overwrite or merge-conflict with it, no matter what you've changed via the
+tray or by hand.
 
 `setup.sh` checks prerequisites (`python3`, `ffmpeg`/`ffprobe`, the .NET SDK,
 GPU Screen Recorder, and the tray icon's GTK dependencies), builds
@@ -81,8 +86,11 @@ in full continuous-recording mode (not its replay-buffer mode).
   re-cut old matches.
 - `tray/highlights_tray.py` — system tray icon for quick control (see "Tray
   icon" below).
-- `config.json` — settings, including where clips get written (see
-  "Configuring" below).
+- `config.json` — your settings, including where clips get written (see
+  "Configuring" below). Gitignored — it's user-specific (your Epic GUID,
+  preferences), created by `setup.sh` on first run, and never touched by it
+  or `install.sh` afterwards, including on upgrade. `config.example.json`
+  (tracked, with placeholder values) documents the schema.
 - `systemd/`, `autostart/` — templates `setup.sh` installs for running the
   watcher (and tray icon) automatically at login.
 
@@ -135,9 +143,9 @@ it ad hoc: `python3 tray/highlights_tray.py &`.
 
 ### Localization
 
-The tray's UI text is translatable. No gettext/`.po`/compiler tooling —
-each language is just a flat JSON file under `tray/locale/` mapping the
-English source string to its translation, e.g.:
+The tray's UI text is translatable, kept deliberately simple: each language
+is just a flat JSON file under `tray/locale/` mapping the English source
+string to its translation, e.g.:
 
 ```json
 {
@@ -169,7 +177,7 @@ python3 tray/locale/build_locales.py
 This re-extracts every `_("...")` string directly from the source (so it's
 always accurate, not hand-transcribed) and rewrites `tray/locale/template.json`
 (English → English, ready to translate) and `tray/locale/en_PS.json`. No
-other tools needed — it's pure Python/stdlib.
+other tools needed — it's plain Python and JSON throughout.
 
 #### Adding a language
 
@@ -190,14 +198,14 @@ other tools needed — it's pure Python/stdlib.
    ```
    You don't have to translate every line — anything left in English (or
    simply deleted from the file) just displays in English.
-4. Add the language to `AVAILABLE_LANGUAGES` near the top of
-   `tray/highlights_tray.py`:
-   ```python
-   AVAILABLE_LANGUAGES = [
-       ("en_GB", "English (UK)"),
-       ("en_PS", "Pseudo (en-PS)"),
-       ("fr_FR", "Français"),
-   ]
+4. Add it to `tray/locale/languages.json`, the list of languages offered in
+   the tray's Language menu:
+   ```json
+   {
+     "en_GB": "English (UK)",
+     "en_PS": "Pseudo (en-PS)",
+     "fr_FR": "Français"
+   }
    ```
 5. Restart the tray (or pick it from the Language menu) to see it applied.
 

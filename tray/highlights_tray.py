@@ -26,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 ICONS_DIR = Path(__file__).resolve().parent / "icons"
 LOCALE_DIR = Path(__file__).resolve().parent / "locale"
+LANGUAGES_PATH = LOCALE_DIR / "languages.json"
 VERSION_PATH = PROJECT_ROOT / "VERSION"
 PROJECT_URL = "https://github.com/TheMasterPrawn/FortniteGameHighlights"
 SERVICE_NAME = "nvidia-highlights-watcher.service"
@@ -33,15 +34,23 @@ REFRESH_INTERVAL_MS = 3000
 
 VERSION = VERSION_PATH.read_text().strip() if VERSION_PATH.exists() else "unknown"
 
+# en_GB is the source language the code's own strings are written in, so it
+# has no translation file under locale/ -- lookups just fall back to the
+# original (English) text, which is already correct for it.
 DEFAULT_LANGUAGE = "en_GB"
-# (language code, display name). en_GB is the source language the code's own
-# strings are written in, so it has no translation file under locale/ --
-# lookups just fall back to the original (English) text, which is already
-# correct for it.
-AVAILABLE_LANGUAGES = [
-    ("en_GB", "English (UK)"),
-    ("en_PS", "Pseudo (en-PS)"),
-]
+
+
+def _load_available_languages() -> list[tuple[str, str]]:
+    """The list of languages offered in the tray's Language menu --
+    (code, display name) pairs -- lives in locale/languages.json so adding
+    one doesn't need editing this file.
+    """
+    if not LANGUAGES_PATH.exists():
+        return [(DEFAULT_LANGUAGE, "English (UK)")]
+    try:
+        return list(json.loads(LANGUAGES_PATH.read_text()).items())
+    except (json.JSONDecodeError, OSError):
+        return [(DEFAULT_LANGUAGE, "English (UK)")]
 
 
 def _read_language_setting() -> str:
@@ -55,8 +64,7 @@ def _read_language_setting() -> str:
 
 def _load_translations(language: str) -> dict:
     """Each language is just a flat JSON file mapping the English source
-    string to its translation -- no compiler, no special syntax, so
-    contributors unfamiliar with gettext/.po tooling can still add one.
+    string to its translation.
     """
     path = LOCALE_DIR / f"{language}.json"
     if not path.exists():
@@ -67,6 +75,7 @@ def _load_translations(language: str) -> dict:
         return {}
 
 
+AVAILABLE_LANGUAGES = _load_available_languages()
 CURRENT_LANGUAGE = _read_language_setting()
 _TRANSLATIONS = _load_translations(CURRENT_LANGUAGE)
 

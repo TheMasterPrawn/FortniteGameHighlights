@@ -1,5 +1,5 @@
 {
-  "player_guid": "1028e4ab404b4190bac2d333de93ef66",
+  "player_guid": "your-epic-account-guid-here",
   "language": "en_GB",
   "capture": {
     "enabled": true,
@@ -8,8 +8,8 @@
       "double_elimination": true,
       "triple_elimination": true,
       "multi_elimination": true,
-      "down": true,
-      "eliminated": true,
+      "down": false,
+      "eliminated": false,
       "win": true
     }
   },

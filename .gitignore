@@ -7,3 +7,8 @@ __pycache__/
 *.mkv
 clips/
 replay-clip/clips/
+
+# User-specific settings (player GUID, preferences) -- never overwrite these
+# on upgrade. See config.example.json for the schema; setup.sh generates the
+# real config.json on first run and never touches an existing one.
+config.json
