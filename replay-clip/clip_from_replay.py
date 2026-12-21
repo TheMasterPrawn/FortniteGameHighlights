@@ -33,6 +33,11 @@ EVENT_LABELS = {
     "moment": "Moment",
 }
 
+# How long before the end of the replay the deciding elimination can be. The
+# replay keeps running through the victory and results screens until the player
+# leaves the match.
+WIN_MAX_LINGER_S = 60.0
+
 STREAK_EVENT_IDS = {1: "elimination", 2: "double_elimination", 3: "triple_elimination"}
 
 
@@ -56,6 +61,9 @@ class ClipWindow:
 
     @property
     def primary_event_id(self) -> str:
+        # A win names the clip even when it's merged with earlier events.
+        if any(e.id == "win" for e in self.events):
+            return "win"
         return self.events[0].id if self.events else "event"
 
 
@@ -196,6 +204,17 @@ def match_start_epoch(match_start: str) -> float:
     return time.mktime(dt.timetuple())
 
 
+def win_time_s(eliminations: list[dict], match_length_s: float) -> float:
+    """When a won match was decided, in seconds from match start: the last
+    elimination in the whole lobby, whoever got it. Falls back to the end of
+    the replay if there wasn't one near the end (e.g. the last opponent left).
+    """
+    last = max((e["time_s"] for e in eliminations if not e.get("knocked", False)), default=None)
+    if last is None or match_length_s - last > WIN_MAX_LINGER_S:
+        return match_length_s
+    return last
+
+
 def run(args: argparse.Namespace) -> int:
     config = load_config(args.config)
 
@@ -278,7 +297,7 @@ def run(args: argparse.Namespace) -> int:
         )
         match_length_s = replay_result.get("match_length_s")
         if own_placement == 1 and match_length_s is not None:
-            add_event("win", offset + match_length_s)
+            add_event("win", offset + win_time_s(replay_result["eliminations"], match_length_s))
 
     print(f"Replay: {replay_result['replay_path']}")
     print(f"Match start: {match_start}  Video/replay offset: {offset:+.2f}s")

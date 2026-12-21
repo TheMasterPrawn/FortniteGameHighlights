@@ -328,8 +328,10 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
   - `down` — you knocked an opponent without finishing them.
   - `eliminated` — you died.
   - `win` — you placed #1 (Victory Royale), read from the replay's match
-    placement data. The clip is anchored to the match's end time, so
-    `pre_seconds` controls how much lead-up you get.
+    placement data. The clip is timed to the last elimination of the match,
+    whoever got it, so if you got the winning kill it shares one clip with the
+    win, named `..._win.mp4`. If there was no elimination in the last 60
+    seconds of the replay, the end of the replay is used instead.
 - `clip.pre_seconds` / `clip.post_seconds` — how much video to keep before
   and after each event (NVIDIA's "Configure video capture" length setting).
   Overridable per-run with `clip_from_replay.py --pre-seconds/--post-seconds`.

@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- Win clips showed the results screen instead of the win, because they were
+  timed to when you left the match. They're now timed to the match's last
+  elimination, and a clip containing a win is always named `..._win.mp4`.
+
 ## [1.0.2] - 2026-12-21
 
 ### Added
