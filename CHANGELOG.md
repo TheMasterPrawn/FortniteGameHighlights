@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+
+- Two tray icons could appear after login when the tray started before the
+  panel's tray service was ready. It now waits (up to 30 seconds) for the
+  service before adding its icon.
+
 ## [1.0.1] - 2026-12-20
 
 ### Fixed

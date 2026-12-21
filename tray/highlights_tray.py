@@ -20,7 +20,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("AyatanaAppIndicator3", "0.1")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator3  # noqa: E402
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_ROOT / "config.json"
@@ -31,6 +31,8 @@ VERSION_PATH = PROJECT_ROOT / "VERSION"
 PROJECT_URL = "https://github.com/TheMasterPrawn/FortniteGameHighlights"
 SERVICE_NAME = "nvidia-highlights-watcher.service"
 REFRESH_INTERVAL_MS = 3000
+TRAY_HOST_POLL_MS = 250
+TRAY_HOST_TIMEOUT_MS = 30000
 
 VERSION = VERSION_PATH.read_text().strip() if VERSION_PATH.exists() else "unknown"
 
@@ -424,8 +426,42 @@ class HighlightsTray:
         dialog.destroy()
 
 
+def tray_host_ready() -> bool:
+    """Whether the desktop's tray service is up and has a panel attached."""
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(
+            "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+            "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", ("org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered")),
+            GLib.VariantType("(v)"), Gio.DBusCallFlags.NO_AUTO_START, 1000, None,
+        )
+    except GLib.Error:
+        return False
+    return bool(reply.unpack()[0])
+
+
+def start_tray_when_ready() -> None:
+    """At login this can start before the panel's tray service is ready. The
+    AppIndicator library then adds a legacy fallback icon, which can stay
+    alongside the real one -- two tray icons from one process. So hold off
+    creating the indicator until the service is ready, giving up after a
+    timeout so desktops with only a legacy tray still get the fallback.
+    """
+    deadline = GLib.get_monotonic_time() + TRAY_HOST_TIMEOUT_MS * 1000
+
+    def attempt() -> bool:
+        if not tray_host_ready() and GLib.get_monotonic_time() < deadline:
+            return True  # keep polling
+        HighlightsTray()
+        return False
+
+    if attempt():
+        GLib.timeout_add(TRAY_HOST_POLL_MS, attempt)
+
+
 def main() -> int:
-    HighlightsTray()
+    start_tray_when_ready()
     Gtk.main()
     return 0
 
