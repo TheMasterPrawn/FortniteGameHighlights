@@ -253,6 +253,26 @@ journalctl --user -u nvidia-highlights-watcher.service -f
 Each tool can also be run standalone for manual/offline use — see
 `replay-parser --help` and `clip_from_replay.py --help`.
 
+## Marking a moment by hand
+
+Some things worth keeping (a funny emote, say) never show up in Fortnite's
+replay data. To clip those too, bind this command to a key in your desktop's
+keyboard settings, using the full path to your checkout:
+
+```
+python3 /path/to/FortniteGameHighlights/watcher/watcher.py --mark
+```
+
+Each press saves the current time, and the watcher cuts a clip around it a few
+seconds after the post-roll ends, named `..._moment.mp4`. It uses the same
+`pre_seconds`/`post_seconds` as other clips and works outside matches too.
+Automatic clips still get cut at match end, so a moment close to an
+elimination can appear in both clips.
+
+It needs a continuous recording to be running, and you get a notification if
+there isn't one. A successful press shows nothing, since a popup would end up
+in the recording. `capture.enabled: false` turns these clips off as well.
+
 ## Configuring
 
 Settings live in `config.json` — edit the file directly, or use the tray

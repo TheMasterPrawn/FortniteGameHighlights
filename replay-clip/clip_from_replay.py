@@ -30,6 +30,7 @@ EVENT_LABELS = {
     "down": "Down",
     "eliminated": "Eliminated",
     "win": "Win",
+    "moment": "Moment",
 }
 
 STREAK_EVENT_IDS = {1: "elimination", 2: "double_elimination", 3: "triple_elimination"}
@@ -127,6 +128,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--video", required=True, help="Path to the recorded video file")
     p.add_argument("--replay", help="Path to a specific .replay file (default: newest in the Fortnite Demos folder)")
+    p.add_argument("--moment", type=float, metavar="EPOCH",
+                   help="Cut one clip around this wall-clock time (Unix seconds) instead of reading a replay")
     p.add_argument("--player-guid", help="Epic account GUID to filter eliminations by (default: config.json)")
     p.add_argument("--pre-seconds", type=float, help="Seconds of clip before the event (default: config.json clip.pre_seconds, else 10)")
     p.add_argument("--post-seconds", type=float, help="Seconds of clip after the event (default: config.json clip.post_seconds, else 7)")
@@ -195,7 +198,6 @@ def match_start_epoch(match_start: str) -> float:
 
 def run(args: argparse.Namespace) -> int:
     config = load_config(args.config)
-    player_guid = load_player_guid(args, config)
 
     capture_cfg = config.get("capture", {})
     if not capture_cfg.get("enabled", True):
@@ -209,6 +211,15 @@ def run(args: argparse.Namespace) -> int:
     merge_gap_seconds = args.merge_gap_seconds if args.merge_gap_seconds is not None else clip_cfg.get("merge_gap_seconds", 2.0)
     out_dir = args.out if args.out is not None else str(Path(clip_cfg.get("output_dir", "clips")).expanduser())
 
+    if args.moment is not None:
+        duration = ffprobe_duration_s(args.video)
+        start_s = args.moment - video_start_epoch(args.video)
+        if not 0 <= start_s <= duration:
+            raise SystemExit(f"Moment at {start_s:.1f}s is outside this {duration:.1f}s recording")
+        events = [Event(id="moment", label=EVENT_LABELS["moment"], start_s=start_s)]
+        return write_clips(args, events, pre_seconds, post_seconds, merge_gap_seconds, duration, out_dir)
+
+    player_guid = load_player_guid(args, config)
     replay_result = run_replay_parser(args)
 
     duration = ffprobe_duration_s(args.video)
@@ -274,6 +285,13 @@ def run(args: argparse.Namespace) -> int:
     print(f"{len(events)} of your events in range"
           + (f" ({skipped_out_of_range} outside this recording)" if skipped_out_of_range else ""))
 
+    return write_clips(args, events, pre_seconds, post_seconds, merge_gap_seconds, duration, out_dir)
+
+
+def write_clips(
+    args: argparse.Namespace, events: list[Event], pre_seconds: float, post_seconds: float,
+    merge_gap_seconds: float, duration: float, out_dir: str,
+) -> int:
     windows = build_clip_windows(events, pre_seconds, post_seconds, merge_gap_seconds, duration)
 
     print(f"{len(windows)} clip window(s):")

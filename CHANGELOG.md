@@ -5,8 +5,15 @@ follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Mark a moment by hand: bind `watcher/watcher.py --mark` to a hotkey, and
+  the watcher cuts a clip around each press within seconds. For things
+  Fortnite doesn't log, like emotes.
+
 ### Fixed
 
+- The watcher couldn't find the recording if its path contained spaces.
 
 - Two tray icons could appear after login when the tray started before the
   panel's tray service was ready. It now waits (up to 30 seconds) for the

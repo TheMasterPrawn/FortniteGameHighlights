@@ -14,9 +14,13 @@ Design (see project memory / spec.md for the full history of why):
   - A replay file is "encrypted but not yet marked as completed" for a
     short window after StopDemo fires, so finalization is retried briefly
     rather than treated as a hard failure.
+  - Moments the game doesn't log (a funny emote, say) are marked by hand:
+    `watcher.py --mark`, bound to a desktop hotkey, drops a small timestamp
+    file that the running watcher picks up and cuts a clip around.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
 import sys
@@ -34,11 +38,18 @@ DEMOS_DIR = EPIC_SAVED_DIR / "Demos"
 CLIP_SCRIPT = PROJECT_ROOT / "replay-clip" / "clip_from_replay.py"
 CONFIG_PATH = PROJECT_ROOT / "config.json"
 STATE_PATH = Path.home() / ".local" / "share" / "nvidia-highlights" / "watcher-state.json"
+MOMENTS_DIR = STATE_PATH.parent / "moments"
 DEFAULT_CLIPS_DIR = Path.home() / "Videos" / "Fortnite"
 
 POLL_INTERVAL_S = 2.0
 FINALIZE_RETRY_S = 1.0
 FINALIZE_MAX_WAIT_S = 20.0
+# Extra wait after a moment's post-roll, so the recorder has flushed it to disk.
+MOMENT_FLUSH_S = 5.0
+# Presses this close together (e.g. key repeat) count as one moment.
+MOMENT_DEBOUNCE_S = 2.0
+# A recording untouched for this long isn't being written to any more.
+RECORDING_STALE_S = 30.0
 
 
 def log(msg: str) -> None:
@@ -49,10 +60,15 @@ def find_gsr_video_path() -> Path | None:
     """Finds the file the currently-running gpu-screen-recorder process is
     writing to, by reading its -o argument off the live process."""
     result = subprocess.run(
-        ["pgrep", "-af", "^gpu-screen-recorder "], capture_output=True, text=True
+        ["pgrep", "-f", "^gpu-screen-recorder "], capture_output=True, text=True
     )
-    for line in result.stdout.splitlines():
-        parts = line.split()
+    for pid in result.stdout.split():
+        # Read the arguments from /proc rather than splitting a command line
+        # on whitespace, so paths containing spaces survive.
+        try:
+            parts = Path(f"/proc/{pid}/cmdline").read_text(errors="replace").split("\0")
+        except OSError:
+            continue  # exited in the meantime
         if "-o" not in parts:
             continue
         o_path = Path(parts[parts.index("-o") + 1])
@@ -121,11 +137,73 @@ def process_match_end(state: dict) -> None:
         return
 
 
+def notify(msg: str) -> None:
+    try:
+        subprocess.run(["notify-send", "Fortnite Highlights", msg], capture_output=True)
+    except FileNotFoundError:
+        pass
+
+
+def mark_moment() -> int:
+    """Records "now" as a moment to clip. Runs as its own short-lived process
+    from a hotkey. The recording's path is saved too, so the clip can still be
+    cut if recording stops before the watcher gets to it. Only problems raise
+    a notification: a success popup would end up in the recording.
+    """
+    now = time.time()
+    video = find_gsr_video_path()
+    if video is None or not video.exists() or now - video.stat().st_mtime > RECORDING_STALE_S:
+        log("moment not marked: no continuous recording is running")
+        notify("Moment not saved: no continuous recording is running")
+        return 1
+
+    MOMENTS_DIR.mkdir(parents=True, exist_ok=True)
+    if any(abs(now - float(p.stem)) < MOMENT_DEBOUNCE_S for p in MOMENTS_DIR.glob("*.json")):
+        return 0
+
+    # Write then rename, so the watcher never sees a half-written file.
+    path = MOMENTS_DIR / f"{now:.3f}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"time": now, "video": str(video)}))
+    tmp.rename(path)
+    log(f"moment marked in {video.name}")
+    return 0
+
+
+def process_moments() -> None:
+    """Cuts a clip for each marked moment whose post-roll has been recorded."""
+    pending = sorted(MOMENTS_DIR.glob("*.json"))
+    if not pending:
+        return
+    config = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
+    post_seconds = config.get("clip", {}).get("post_seconds", 7)
+
+    for path in pending:
+        moment = json.loads(path.read_text())
+        if time.time() < moment["time"] + post_seconds + MOMENT_FLUSH_S:
+            continue
+        result = subprocess.run(
+            [sys.executable, str(CLIP_SCRIPT),
+             "--video", moment["video"],
+             "--moment", str(moment["time"])],
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            for line in result.stdout.splitlines():
+                log(line)
+        else:
+            log(f"clip failed for moment {moment['time']} in {moment['video']}: {result.stderr.strip()}")
+            notify("Could not save a clip for a marked moment; see the watcher log")
+        path.unlink()
+
+
 def tail_log_for_stop_demo(state: dict) -> None:
     pos = LOG_PATH.stat().st_size if LOG_PATH.exists() else 0
     log(f"watching {LOG_PATH} from offset {pos}")
 
     while True:
+        process_moments()
+
         if not LOG_PATH.exists():
             time.sleep(POLL_INTERVAL_S)
             continue
@@ -174,6 +252,12 @@ def ensure_clips_dir() -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Cuts Fortnite highlight clips from a running recording.")
+    parser.add_argument("--mark", action="store_true",
+                        help="mark this moment for the running watcher to clip, then exit (bind to a hotkey)")
+    if parser.parse_args().mark:
+        return mark_moment()
+
     ensure_clips_dir()
     state = load_state()
     try:
