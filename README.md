@@ -326,7 +326,9 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
     `elimination: true` and `double_elimination: false`, two kills seconds
     apart produce no clip at all (not two single-elimination clips).
   - `down` — you knocked an opponent without finishing them.
-  - `eliminated` — you died.
+  - `eliminated` — you died. Always gets its own `..._eliminated.mp4` clip,
+    never merged with other events, so it can overlap the clip of a kill just
+    before it.
   - `win` — you placed #1 (Victory Royale), read from the replay's match
     placement data. The clip is timed to the last elimination of the match,
     whoever got it, so if you got the winning kill it shares one clip with the
@@ -336,7 +338,8 @@ needed). Roughly equivalent to NVIDIA Highlights' per-game settings panel:
   and after each event (NVIDIA's "Configure video capture" length setting).
   Overridable per-run with `clip_from_replay.py --pre-seconds/--post-seconds`.
 - `clip.merge_gap_seconds` — how close together two events need to be to
-  land in the same clip instead of two separate ones. Note this applies
+  land in the same clip instead of two separate ones (`eliminated` is never
+  merged). Note this applies
   fairly generously: two events can be up to
   `pre_seconds + post_seconds + merge_gap_seconds` apart in-game and still
   share one (correspondingly longer) clip, so a drawn-out fight with several

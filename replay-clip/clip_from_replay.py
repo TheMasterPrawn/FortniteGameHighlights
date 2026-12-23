@@ -73,7 +73,9 @@ def build_clip_windows(
     """Computes [start-pre, start+post] for each event, clamps to video
     bounds, and merges windows that overlap or sit within merge_gap_seconds
     of each other so rapid-fire kills don't produce duplicate/overlapping
-    clips. Ported from clipmaker/clipper.py's build_clip_windows.
+    clips. Ported from clipmaker/clipper.py's build_clip_windows, except that
+    the player's own deaths are never merged: each always gets its own clip,
+    even if that overlaps the clip of the fight before it.
     """
     raw = []
     for e in sorted(events, key=lambda e: e.start_s):
@@ -82,15 +84,18 @@ def build_clip_windows(
         raw.append((start, end, e))
 
     windows: list[ClipWindow] = []
+    deaths: list[ClipWindow] = []
     for start, end, event in raw:
-        if windows and start <= windows[-1].end_s + merge_gap_seconds:
+        if event.id == "eliminated":
+            deaths.append(ClipWindow(start_s=start, end_s=end, events=[event]))
+        elif windows and start <= windows[-1].end_s + merge_gap_seconds:
             prev = windows[-1]
             prev.end_s = max(prev.end_s, end)
             prev.events.append(event)
         else:
             windows.append(ClipWindow(start_s=start, end_s=end, events=[event]))
 
-    return windows
+    return sorted(windows + deaths, key=lambda w: w.start_s)
 
 
 def _format_ts(seconds: float) -> str:

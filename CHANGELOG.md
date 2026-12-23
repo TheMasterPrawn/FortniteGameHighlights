@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+
+- Your own elimination was merged into the clip of a kill just before it and
+  named `..._elimination.mp4`, so it looked like it hadn't been captured. It
+  now always gets its own `..._eliminated.mp4` clip.
+
 ## [1.0.3] - 2026-12-21
 
 ### Fixed
